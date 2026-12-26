@@ -1,5 +1,7 @@
 # StayFrosty
 
+![StayFrosty control system view](docs/images/stayfrosty-control-system.png)
+
 > **Status: v0.1 alpha. Local only. Design stage.**
 
 StayFrosty is a local-first system that keeps PC components cool enough for a long life without making unnecessary fan noise. It logs hardware sensors and process load, computes metrics that tell sustained heating from brief spikes, and lets an advisory agent propose changes to fan curves under change control.
@@ -265,7 +267,7 @@ config/    sensors.yaml, allowlist.example.yaml
 policy/    slate_protect.md, silent_night.md, bounds.yaml
 src/       slate/, chalk/, ice/, mcp/, agent/
 tests/     fixtures/ (synthetic data only)
-docs/      decisions.md
+docs/      decisions.md, images/
 examples/  fan_curves.example.json
 ```
 
