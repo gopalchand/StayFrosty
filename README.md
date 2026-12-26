@@ -228,6 +228,7 @@ HWiNFO, vendor GPU tools and LM Studio are third-party software under their own 
 | `psutil` | Per-process CPU, memory, disk and system network | M3 |
 | `nvidia-ml-py` | GPU use per process (alternative to parsing `nvidia-smi`) | M3 |
 | `pyyaml` | Reading config and policy front matter | M1 |
+| `tzdata` | Time zone data on Windows, which has none for Python (installed on Windows only) | M1 |
 | `jsonschema` | Validating ice and proposed diffs | M5 |
 | `fastmcp` (or the official `mcp` SDK) | The MCP server | M5 |
 | LLM client library for the chosen provider | Frosty's reasoning, if using a hosted model | M5 |
@@ -282,11 +283,13 @@ This project is not affiliated with HWiNFO, NVIDIA, LM Studio, Unsloth, Microsof
 ```
 config/    sensors.yaml, allowlist.example.yaml
 policy/    slate_protect.md, silent_night.md, bounds.yaml
-src/       slate/, chalk/, ice/, mcp/, agent/, backtest/
+src/       stayfrosty/ (slate/, chalk/, ice/, mcp/, agent/, backtest/)
 tests/     fixtures/ (synthetic data only)
 docs/      decisions.md, design-v0.1.md, images/
 examples/  fan_curves.example.json
 ```
+
+All code lives in one package, `stayfrosty`, so that a local `mcp` module cannot shadow the MCP library (decision D-002).
 
 ## Roadmap
 

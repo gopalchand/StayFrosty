@@ -27,3 +27,21 @@ frosty reads public chalk through MCP tools. Process names are text that third p
 ### Revisit trigger
 
 Reopen only if M4 backtests show the categories cannot explain the logged load and finer categories did not help.
+
+## D-002: Code lives in the stayfrosty package under src/
+
+- **Status:** accepted, 2026-12-26
+
+### Context
+
+The first layout put top-level packages directly in `src/` (`slate`, `chalk`, `ice`, `mcp`, `agent`). A top-level `mcp` package would shadow the official MCP library, which the project may use for the MCP server. Short generic names such as `chalk` and `ice` could also clash with other installed packages.
+
+### Decision
+
+- All code lives in one package, `stayfrosty`, at `src/stayfrosty/`, with subpackages `slate`, `chalk`, `ice`, `mcp`, `agent` and `backtest`.
+- The first module, `ingest_clean.py`, is at `src/stayfrosty/slate/`.
+
+### Consequences
+
+- Imports read `stayfrosty.slate.ingest_clean`. `stayfrosty.mcp` does not hide the MCP library, because imports are absolute.
+- The empty `src/slate/`, `src/chalk/`, `src/ice/`, `src/mcp/` and `src/agent/` placeholder folders are obsolete.

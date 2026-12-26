@@ -84,17 +84,19 @@ There are three zones. Data crosses a boundary only at the points named below.
 
 ## 4. Component and file map
 
+All code lives in the `stayfrosty` package under `src/` (decision D-002).
+
 | ID | File | Location | Zone | Reads | Writes |
 |---|---|---|---|---|---|
-| C-1 | `ingest_clean.py` | `src/slate/` | Private to public | HWiNFO CSV, `config/sensors.yaml` | bronze (private), silver (public) |
-| C-2 | `build_slate_gold.py` | `src/slate/` | Public | silver, `policy/slate_protect.md` | slate gold |
-| C-3 | `collect_chalk.py` | `src/chalk/` | Private | live process data (`psutil`, GPU tools) | raw chalk |
-| C-4 | `sanitise_chalk.py` | `src/chalk/` | Private to public | raw chalk, category allowlist (outside git) | public chalk silver |
-| C-5 | `build_chalk_gold.py` | `src/chalk/` | Public | public chalk silver | chalk gold |
-| C-6 | `mcp_server.py` | `src/mcp/` | Public | slate gold, chalk gold, `policy/`, current curve | nothing (read-only) |
-| C-7 | `backtest.py` | `src/backtest/` | Public | gold data, candidate curve (called by `mcp_server.py` as T-9) | scores |
-| C-8 | frosty agent | `src/agent/` | Public | MCP tools only | a proposal document |
-| C-9 | ice | `src/ice/` | Change control | proposal, `policy/bounds.yaml` | validated curve, fan software JSON, diff |
+| C-1 | `ingest_clean.py` | `src/stayfrosty/slate/` | Private to public | HWiNFO CSV, `config/sensors.yaml` | bronze (private), silver (public) |
+| C-2 | `build_slate_gold.py` | `src/stayfrosty/slate/` | Public | silver, `policy/slate_protect.md` | slate gold |
+| C-3 | `collect_chalk.py` | `src/stayfrosty/chalk/` | Private | live process data (`psutil`, GPU tools) | raw chalk |
+| C-4 | `sanitise_chalk.py` | `src/stayfrosty/chalk/` | Private to public | raw chalk, category allowlist (outside git) | public chalk silver |
+| C-5 | `build_chalk_gold.py` | `src/stayfrosty/chalk/` | Public | public chalk silver | chalk gold |
+| C-6 | `mcp_server.py` | `src/stayfrosty/mcp/` | Public | slate gold, chalk gold, `policy/`, current curve | nothing (read-only) |
+| C-7 | `backtest.py` | `src/stayfrosty/backtest/` | Public | gold data, candidate curve (called by `mcp_server.py` as T-9) | scores |
+| C-8 | frosty agent | `src/stayfrosty/agent/` | Public | MCP tools only | a proposal document |
+| C-9 | ice | `src/stayfrosty/ice/` | Change control | proposal, `policy/bounds.yaml` | validated curve, fan software JSON, diff |
 | C-10 | policy | `policy/` | Public, read-only to frosty | | |
 | C-11 | config | `config/` | | | |
 
