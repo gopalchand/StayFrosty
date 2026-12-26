@@ -179,7 +179,7 @@ Process names, titles, paths and network endpoints can reveal what a user does, 
 
 ### Out of scope for v0.1
 
-Network exposure, multi-user access, remote MCP servers, and defence against an attacker who already has administrator access to the machine. Any move to a cloud deployment needs its own threat model.
+Network exposure, multi-user access, remote MCP servers, and defence against an attacker who already has administrator access to the machine. Any move to a cloud deployment needs its own threat model. Unofficial FanControl plugins that let an AI assistant change curves directly, such as the experimental FanControl.MCP plugin, bypass ice and are not used.
 
 ## Model runtime
 
@@ -208,14 +208,14 @@ StayFrosty needs no database server, no cloud service and no open network port. 
 |---|---|---|
 | Windows 10/11 | Platform for HWiNFO, the collector and Task Scheduler | All |
 | [HWiNFO64](https://www.hwinfo.com/) | Sensor logging to CSV. Free for personal and non-commercial use only; commercial use needs a Pro licence. | M1 |
-| Fan control software with custom curves and a JSON config | Applies the curves and holds the hard fallback | M5 |
+| [FanControl](https://github.com/Rem0o/FanControl.Releases) (Rem0o) | Applies the curves and holds the hard fallback. Config version 291 is the first adapter target (decision D-003). | M5 |
 | GPU vendor driver and tools (for NVIDIA, `nvidia-smi`) | Per-process GPU use for chalk | M3 |
 | Python 3 (a current, supported version) | Everything else | All |
 | git | Change control for ice and the repository | All |
 | Windows Task Scheduler | Scheduled logging and pipeline runs | M1, M3 |
 | LM Studio (or another MCP-capable client or hosted model API) | Runs frosty | M5 |
 
-HWiNFO, vendor GPU tools and LM Studio are third-party software under their own terms. They are not part of this repository and must not be redistributed with it.
+HWiNFO, FanControl, vendor GPU tools and LM Studio are third-party software under their own terms. They are not part of this repository and must not be redistributed with it.
 
 ### Python packages: runtime
 
@@ -276,7 +276,7 @@ StayFrosty is MIT licensed. It lists dependencies and does not bundle them.
 | Agent Lightning (not used) | MIT | Optional, later |
 | Fabric, Copilot Studio (not used) | Vendor terms, paid | Optional learning port only |
 
-This project is not affiliated with HWiNFO, NVIDIA, LM Studio, Unsloth, Microsoft or any fan-software vendor. Hosted-model providers have their own terms on data use and retention. Rerun the licence scan before adding any track below.
+This project is not affiliated with HWiNFO, NVIDIA, LM Studio, Unsloth, Microsoft, Rem0o or any fan-software vendor. Hosted-model providers have their own terms on data use and retention. Rerun the licence scan before adding any track below.
 
 ## Planned layout
 
@@ -286,10 +286,10 @@ policy/    slate_protect.md, silent_night.md, bounds.yaml
 src/       stayfrosty/ (slate/, chalk/, ice/, mcp/, agent/, backtest/)
 tests/     fixtures/ (synthetic data only)
 docs/      decisions.md, design-v0.1.md, images/
-examples/  fan_curves.example.json
+examples/  fancontrol_config.example.json
 ```
 
-All code lives in one package, `stayfrosty`, so that a local `mcp` module cannot shadow the MCP library (decision D-002).
+All code lives in one package, `stayfrosty`, so that a local `mcp` module cannot shadow the MCP library (decision D-002). `src/stayfrosty/ice/skills.md` documents the FanControl configuration format for ice (decision D-003). The example config is minimal (one fan, one CPU, one GPU, one NVMe drive), so it does not show the logic of a full multi-GPU system.
 
 ## Roadmap
 

@@ -45,3 +45,31 @@ The first layout put top-level packages directly in `src/` (`slate`, `chalk`, `i
 
 - Imports read `stayfrosty.slate.ingest_clean`. `stayfrosty.mcp` does not hide the MCP library, because imports are absolute.
 - The empty `src/slate/`, `src/chalk/`, `src/ice/`, `src/mcp/` and `src/agent/` placeholder folders are obsolete.
+
+## D-003: ice uses a validating FanControl adapter
+
+- **Status:** accepted, 2026-12-26
+- **Closes:** OD-1 in [design-v0.1.md](design-v0.1.md), for the first adapter
+
+### Context
+
+OD-1 blocked the ice schema until a sanitised fan software config existed. The owner supplied one for FanControl (config version 291). FanControl is closed source and publishes no schema, so the format rests on the example, its documentation and the owner's reports. The public example, `examples/fancontrol_config.example.json`, is deliberately minimal: one control, one CPU, one GPU, one NVMe drive and no motherboard sensor. A full system has more of each.
+
+### Decision
+
+- ice has one FanControl adapter, keyed on `__VERSION__`. It rejects versions it does not know.
+- The adapter may edit only the `Points` of Graph curves, `HysteresisConfig` values and the `SelectedTime` of Time Average sensors, all within `policy/bounds.yaml`.
+- Mix function numbers are copied unchanged. Unknown keys are copied through unchanged.
+- [skills.md](../src/stayfrosty/ice/skills.md) is the format reference. Every statement in it is tagged File, Docs, Reported or Assumed.
+- Real configs and their history stay in a private repository. The public repository holds only the minimal synthetic example.
+
+### Consequences
+
+- Adapter tests need a larger generated fixture than the example: several GPUs and NVMe drives, motherboard sensors, flat curves, hidden controls and duplicate fan sensors. It is synthetic, and no real config is committed.
+- Code written only against the minimal example would miss multi-sensor mixes and controls that use their own curve. Tests must cover them.
+- The Assumed items in skills.md section 11 must be confirmed before M5.
+- The backtest replays raw temperatures through the Time Average windows, because the app already smooths each source.
+
+### Revisit trigger
+
+Reopen if a FanControl release changes the config format, or a test contradicts an Assumed item.

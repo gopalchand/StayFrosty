@@ -186,7 +186,9 @@ ice is code, not AI. frosty never sees or writes the raw fan software JSON.
 | History | Neutral curves and rendered JSON are committed to git. Every applied change is a commit |
 | No apply | ice never writes to the fan software. The user applies the validated output |
 
-The fan software JSON has not been reviewed (OD-1). The schema and adapter cannot be finalised until a sanitised example exists.
+The first adapter targets FanControl config version 291 (decision D-003). [skills.md](../src/stayfrosty/ice/skills.md) is the format reference, with every statement tagged File, Docs, Reported or Assumed. In v0.1 the adapter may change only the points of Graph curves, hysteresis values and Time Average windows, and it copies everything else unchanged.
+
+`examples/fancontrol_config.example.json` is a minimal synthetic example: one control, one CPU, one GPU and one NVMe drive, and no motherboard sensor. It does not represent a full system, which has more controls, more GPUs and drives, and multi-sensor mixes. Do not infer limits or logic from it alone. Adapter tests use a larger generated fixture (section 11). Real configs hold hardware identifiers, so they and their history live in a private repository.
 
 ## 9. MCP tools and the proposal contract
 
@@ -232,6 +234,7 @@ SEC-10, SEC-11, SEC-13, SEC-14 and SEC-15 are described in the README.
 ## 11. Testing
 
 - Fixtures: a generator produces synthetic HWiNFO-style CSVs with known spikes, ramps, gaps and renamed sensors. No real logs are committed.
+- Adapter fixtures: the public example is minimal, so a generator also builds a larger synthetic FanControl config with several GPUs and NVMe drives, motherboard sensors, flat curves, hidden controls and duplicate fan sensors. No real config is committed.
 - Metric tests: a 5 second spike gives no breach (AC-1). A 10 minute ramp gives one breach with the expected duration. Degree-hours match a hand calculation.
 - Property tests: ice rejects any curve that breaks the floor, step limit, monotonic rule or top-of-curve rule. The sanitiser only ever emits a category from the closed list.
 - Zone tests: `ingest_clean.py` drops unmapped columns. A hostile process name in raw chalk does not appear in public chalk. The MCP server cannot reach private paths.
@@ -252,7 +255,7 @@ SEC-10, SEC-11, SEC-13, SEC-14 and SEC-15 are described in the README.
 
 | ID | Item | Plan |
 |---|---|---|
-| OD-1 | Fan software JSON structure unknown | Provide a sanitised example before M5. |
+| OD-1 | Fan software JSON structure | Decided for the first adapter (D-003, FanControl 291). Remaining semantics are tagged Assumed in skills.md and must be confirmed before M5. |
 | OD-2 | A first-order thermal model may rank curves poorly | Report held-out error. Fall back to advisory-only scores. |
 | OD-3 | Driver updates rename HWiNFO sensors | Mapping file and a test that flags unmapped sensors. |
 | OD-4 | Whether sanitised process names may reach frosty | Decided: categories only (D-001, see decisions.md). |
@@ -274,5 +277,5 @@ Optional tracks, each with an entry condition and a licence check: A notificatio
 
 ## 16. Open items
 
-- OD-1 (a sanitised fan software JSON example) blocks the ice schema and adapter, and so M5.
+- The Assumed items in skills.md section 11 must be confirmed before M5. OD-1 no longer blocks the ice schema.
 - OD-2, OD-3 and OD-5 to OD-7 are tracked in section 13.

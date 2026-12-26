@@ -2,7 +2,7 @@
 
 Read this before writing or changing any code that touches FanControl JSON. ice is deterministic code and this file is its reference for the format. frosty never sees the raw JSON (design section 8).
 
-Status: draft. It is based on one synthetic example (config version 291) and on facts the owner supplied.
+Status: draft. It is based on one minimal synthetic example (config version 291) and on facts the owner supplied, including a fuller sanitised config that is not committed.
 
 ## 1. Sources and evidence tags
 
@@ -12,14 +12,30 @@ The app can start with a given config using `FanControl.exe -c yourConfig.json`,
 
 Tags:
 
-- **File**: seen in the example file.
+- **File**: seen in the example file, or in the owner's fuller config.
 - **Docs**: stated in the FanControl documentation or release page.
 - **Reported**: the owner's claim, from another LLM's analysis of a log. Not verified by this project.
 - **Assumed**: a working assumption. A test or an app check must confirm it before ice relies on it.
 
 ## 2. The example
 
-`examples/fancontrol_config.example.json` is a bare-bones, synthetic config: one fan, one CPU, one GPU and one NVMe drive. Names in angle brackets, such as `<GPU>`, are placeholders. A real file holds real hardware identifiers, so real configs and their history live in a private repository, never in this one.
+`examples/fancontrol_config.example.json` is a bare-bones, synthetic config: one fan, one CPU, one GPU and one NVMe drive, and no motherboard sensor. Names in angle brackets, such as `<GPU>`, are placeholders. A real file holds real hardware identifiers, so real configs and their history live in a private repository, never in this one.
+
+The example is simplified. It does not represent a full system, so do not infer limits or logic from it alone. Code written only against it will miss the cases below.
+
+### What a full system adds
+
+All of these appear in the owner's fuller sanitised config (**File**, not committed):
+
+- Many controls: case fans, a CPU fan and each GPU's fans, each pointing to a curve.
+- One Graph curve and one Time Average sensor per heat source, with a different averaging window for each source.
+- Mix sensors over several inputs: a Max over several motherboard temperatures, over a GPU's hot spot and memory junction, and over several NVMe drives.
+- A motherboard Graph curve and Time Average sensor.
+- A Mix curve over more curves than the example has, feeding the case fans, while CPU and GPU fans use their own Graph curve directly instead of the Mix.
+- Flat curves (a fixed percent) on unused headers, which can be hidden.
+- Duplicate fan sensor entries, and calibration tables with different shapes per fan.
+
+Tests must cover each of these (section 11).
 
 ## 3. How a fan speed is made
 
@@ -155,3 +171,4 @@ Everything else is read-only: identifiers, nicknames, curve and sensor reference
 - The numbers for Min, Average, Sum and Subtract, if ice ever needs them.
 - Whether newer config versions change any field names.
 - Calibration avoid points: the release notes describe a setting that stops a fan from running at chosen percentages (**Docs**). The example has no such field, so ice must copy unknown keys unchanged. Once the field is understood, ice must never propose a duty that lands on an avoid point.
+- Adapter tests must use a larger generated fixture that covers everything in section 2, "What a full system adds". The minimal example is not enough.
