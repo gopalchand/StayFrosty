@@ -4,7 +4,7 @@
 
 > **Status: v0.1 alpha. Local only. Design stage.**
 
-StayFrosty is a local-first system that keeps PC components cool enough for a long life without making unnecessary fan noise. It logs hardware sensors and process load, computes metrics that tell sustained heating from brief spikes, and lets an advisory agent propose changes to fan curves under change control.
+StayFrosty is a local-first system that keeps PC components cool enough for a long life without making unnecessary fan noise. It logs hardware sensors and process load, computes metrics that tell sustained heating from brief spikes, and lets an advisory agent ask for and rank fan-curve options under change control.
 
 > **Warning:** Changing fan curves can cause overheating and hardware damage. This software is experimental and provided without warranty. Keep an independent hard fallback in your fan software or BIOS.
 
@@ -20,8 +20,8 @@ Most fan curves react to every temperature spike, so the fans ramp up and down f
 |---|---|
 | **slate** | Sensor time series (HWiNFO64 CSV logs) and the wear metrics built from them |
 | **chalk** | Process and resource load at each timestamp, split into private (raw) and public (sanitised) stores |
-| **ice** | The deterministic layer between frosty and the fan software: a neutral curve schema, validation, translation to the fan software JSON, and a diff. Curves are under git change control. |
-| **frosty** | The advisory agent that balances protection against noise and proposes changes. It never writes to ice. |
+| **ice** | The deterministic service between frosty and the fan software. It knows the config format, drafts and scores options, validates them, and produces the diff. frosty reaches it only through intent-level MCP tools. Curves are under git change control. |
+| **frosty** | The advisory AI coordinator. It notices when process load is not producing an efficient cooling response, asks ice for options, and ranks them. It never sees curves or config files and never writes to ice. |
 
 ## Architecture
 
@@ -30,17 +30,17 @@ PRIVATE                                     PUBLIC (local, read-only to frosty)
 HWiNFO CSV -> bronze -> ingest_clean.py -> silver -> slate gold ------+
                                                                       +--> mcp_server.py <--> frosty
 collect_chalk.py -> chalk_private -> sanitise_chalk.py -> chalk gold -+          ^             |
-                                        policy/ (md + yaml, read-only) -----------+             | proposal
+                                        policy/ (md + yaml, read-only) -----------+             | intent / options
                                                                                                 v
-CHANGE CONTROL:  ice (validate, translate, diff) -> you review and approve -> fan software
+CHANGE CONTROL:  ice (search, backtest, validate, diff) -> you review and approve -> fan software
 ```
 
 1. HWiNFO64 logs sensors to CSV. The CSV and the bronze data are private.
 2. `ingest_clean.py` maps columns through an allowlist, drops everything else and writes silver. `build_slate_gold.py` builds gold tables: minute rollups, sustained-breach events and degree-hours.
 3. `collect_chalk.py` records process load into a private store. `sanitise_chalk.py` is a one-way sanitiser that writes a public copy holding only closed-list categories in one-minute buckets, and `build_chalk_gold.py` summarises it.
-4. `mcp_server.py` is a read-only MCP server that exposes named tools over slate and public chalk.
-5. Frosty queries the tools, backtests candidate curves against logged load, and returns a proposal.
-6. `ice` validates the proposal and produces a diff. You review and apply the change. The fan software keeps its own hard fallback.
+4. `mcp_server.py` is a read-only MCP server that exposes named tools over slate and public chalk, plus intent-level tools backed by ice.
+5. Frosty notices a disturbance and asks ice for options in intent terms. It never sees curves.
+6. `ice` searches within bounds, backtests, validates and stages options with a diff. You review the diff and load the file. The fan software keeps its own hard fallback.
 
 ![StayFrosty code and files view](docs/images/stayfrosty-code-and-files.png)
 
@@ -50,15 +50,15 @@ CHANGE CONTROL:  ice (validate, translate, diff) -> you review and approve -> fa
 
 | Zone | Contents | Who may read it |
 |---|---|---|
-| Private | HWiNFO64 CSV, bronze data, raw chalk | Only `ingest_clean.py`, `sanitise_chalk.py` and the user |
-| Public (local, read-only to frosty) | Silver and gold data, public chalk, policy files, MCP server, backtest, frosty | frosty, through MCP tools only |
-| Change control | ice, proposals, your approval, the fan software | The user. frosty cannot write here |
+| Private | HWiNFO64 CSV, bronze data, raw chalk, the real fan config | Only `ingest_clean.py`, `sanitise_chalk.py`, ice and the user |
+| Public (local, read-only to frosty) | Silver and gold data, public chalk, policy files, MCP server, frosty | frosty, through MCP tools only |
+| Change control | ice, staged options, your approval, the fan software | The user. frosty can call ice's tools but cannot write here |
 
-Data crosses from private to public in two places only: `ingest_clean.py` for sensor data and `sanitise_chalk.py` for process data. Nothing in the public zone has a path to the private zone. Frosty returns proposals and cannot write to change control. The rules (Z-1 to Z-5) are in the [design document](docs/design-v0.1.md).
+Data crosses from private to public in three places only: `ingest_clean.py` for sensor data, `sanitise_chalk.py` for process data, and ice for fan config data, where only neutral labels and numbers come out. Nothing in the public zone has a path to the private zone. Frosty cannot write to change control. The rules (Z-1 to Z-6) are in the [design document](docs/design-v0.1.md).
 
 ## Policy files
 
-The two competing objectives live in separate Markdown files in `policy/`. Each has YAML front matter for numbers that code can parse and validate, and prose that frosty reads for definitions and reasoning. Keeping them apart means the balance between protection and quiet can be changed in one reviewable place. Neither file contains fan curves; those live in ice. All thresholds live in these files and nowhere else.
+The two competing objectives live in separate Markdown files in `policy/`. Each has YAML front matter for numbers that code can parse and validate, and prose for people and for frosty. Keeping them apart means the balance between protection and quiet can be changed in one reviewable place. Neither file contains fan curves; those live in ice. All thresholds live in these files and nowhere else.
 
 **`slate_protect.md` defines what "protected" means.**
 
@@ -67,19 +67,19 @@ The two competing objectives live in separate Markdown files in `policy/`. Each 
 - The filter time constant and the rule for projecting the temperature trend.
 - The throttle override: a temperature near the limit at which fans ramp immediately.
 - Limits on thermal cycles, such as the maximum temperature swing per cycle. Enabled when cycle counting is added (after M2).
-- Definitions of each metric, and what counts as a protection failure. Frosty treats a protection failure as the highest-priority problem.
+- Definitions of each metric, and what counts as a protection failure. A protection failure is the highest-priority problem.
 
 **`silent_night.md` defines what "unnecessary noise" means.**
 
-- The noise weight, lambda, in the objective: `J = protection penalty + lambda * noise`.
+- The noise weight, lambda, and a fan power weight, in the objective: `J = protection penalty + lambda * (noise + power term)`.
 - Noise-versus-duty data from the user's own fan calibration, so duty can be converted to dB.
 - Optional quiet hours or noise ceilings.
 - Limits on how often fan speed may change.
 - When noise is acceptable (for example, a sustained high load) and when it is not (a ramp for a brief spike).
 
-**`bounds.yaml` holds the hard limits** that no proposal can break: the duty floor above the fan start speed, the maximum step per change, and the fixed top-of-curve rule.
+**`bounds.yaml` holds the hard limits** that no option can break: the duty floor above the fan start speed, the maximum step per change, the fixed top-of-curve rule, and the ranges ice may search.
 
-Frosty reads all three, queries the metrics, backtests each candidate curve, and scores it with the objective above, with protection as the priority and noise as the cost. The agent cannot edit any of these files.
+ice reads all three, scores each option with the objective above, with protection as a hard constraint and noise and estimated fan power as the cost. frosty reads the policy through the tools and ranks the options ice returns. The agent cannot edit any of these files.
 
 ## How the data is stored (no Parquet expertise needed)
 
@@ -99,7 +99,8 @@ Gold tables exist at different time resolutions (for example 1 second, 1 minute,
 
 - **Sustained, not transient:** filter with a time constant near the heatsink's, require persistence, project the trend, and override near the throttle point.
 - **Wear proxies:** degree-hours above a reference temperature, and thermal cycles weighted by temperature swing.
-- **Deterministic maths, reasoning agent:** metrics and backtests run in tested code. The agent reasons over their results.
+- **Deterministic maths, reasoning agent:** metrics, search and backtests run in tested code. The agent reasons over their results.
+- **ice knows, frosty coordinates:** frosty states what it noticed and what it wants. ice knows the fan software and the levers.
 - **Advisory only:** the agent never writes to the fan software. Every change is a reviewed, validated diff.
 - **Guardrails:** schema validation, a duty floor above the fan start speed, a maximum step per change, and a fixed top-of-curve rule.
 - **Attribution:** fan duty and ice version are logged with sensors, so the agent can separate load effects from its own earlier changes.
@@ -114,6 +115,7 @@ Gold tables exist at different time resolutions (for example 1 second, 1 minute,
 | Bronze, silver, gold stages | Raw data stays reproducible; summaries can be rebuilt at any time. |
 | Public and private zones | Raw sensor logs and process data can reveal the machine and what a user does, so the raw versions never reach the agent. |
 | Categories only for process data | Process names are text that third parties partly control, and they reveal what the user runs. A closed list of categories cannot carry instructions (decision D-001). |
+| Deterministic ice, exposed over MCP at intent level | One place holds the fan software knowledge, results are reproducible, and the check on frosty does not depend on a model. frosty never sees curves (decision D-004). |
 | Named tools, not free SQL | The agent can only ask bounded, tested questions. |
 | Maths in code, reasoning in the agent | Results are reproducible and testable. |
 | Agent proposes, human approves | A wrong fan curve can damage hardware. |
@@ -122,11 +124,12 @@ Gold tables exist at different time resolutions (for example 1 second, 1 minute,
 
 ## Privacy model
 
-Process names, titles, paths and network endpoints can reveal what a user does, and raw sensor logs may carry machine-identifying labels. So raw process data and the raw HWiNFO log never leave the private zone.
+Process names, titles, paths and network endpoints can reveal what a user does, and raw sensor logs and fan configs may carry machine-identifying labels. So raw process data, the raw HWiNFO log and the real fan config never leave the private zone.
 
 - The HWiNFO64 CSV and bronze data are private. `ingest_clean.py` is the only code that reads them. It maps columns through an allowlist and drops the rest before anything reaches silver.
 - Raw chalk is stored separately from public chalk.
 - One sanitiser is the only code that reads the private chalk store. It maps each process to a category from a closed list and buckets time. Only categories leave the private zone. No process names or pseudonyms do (decision D-001).
+- The real fan config holds hardware identifiers. ice reads it privately and returns only neutral labels and numbers (Z-6).
 - The MCP server opens only the public data, read-only, and cannot reach private paths.
 - The real allowlist is kept out of the repository.
 
@@ -141,7 +144,8 @@ Process names, titles, paths and network endpoints can reveal what a user does, 
 | Fan configuration (ice) | Tampering, or an unreviewed or bad change | Overheating and hardware damage |
 | Private process data | Leaking into the agent's view, logs, or the repository | Reveals what the user runs, browses or works on |
 | Real allowlist | Theft or accidental commit | Reveals which applications you run |
-| The agent (frosty) | Prompt injection through text in the data it reads | Unsafe or misleading proposals |
+| The agent (frosty) | Prompt injection through text in the data it reads | Unsafe or misleading options |
+| ice tools | Crafted parameters from frosty, or identifiers leaking back out | Misleading options, or hardware details exposed |
 | MCP server and query engine | Over-privileged access to the user's files | Data exposure or file changes |
 | Data files | Corrupted or maliciously crafted files | Crashes or unexpected behaviour |
 | Dependencies | Compromised or vulnerable packages | Code running with the user's privileges |
@@ -152,14 +156,15 @@ Process names, titles, paths and network endpoints can reveal what a user does, 
 **Must**
 
 - **SEC-1: Human approval.** The agent never writes to the fan software or to ice. Every change is a proposed diff that the user reviews and applies.
-- **SEC-2: Validation.** Every proposal passes schema checks and the hard bounds in `bounds.yaml` (duty floor, maximum step, top-of-curve rule) before it can be applied.
+- **SEC-2: Validation.** Every option passes schema checks and the hard bounds in `bounds.yaml` (duty floor, maximum step, top-of-curve rule) before it can be applied.
 - **SEC-3: Independent fallback.** The fan software or BIOS keeps a full-speed fallback above a high temperature that this project cannot modify.
 - **SEC-4: Private store isolation.** Only the sanitiser reads private chalk, and only `ingest_clean.py` reads the private HWiNFO CSV and bronze data. The MCP server and the agent have no path, credential or connection to either.
-- **SEC-5: No free text to the agent.** Process names, window titles and command lines never reach the agent. Only categories from a closed list do, so attacker-controlled text cannot be used for prompt injection.
-- **SEC-6: Read-only, named tools.** The MCP server opens public data read-only and exposes only fixed tools with validated parameters. It does not expose raw SQL.
+- **SEC-5: No free text to the agent.** Process names, window titles, command lines and text from the fan config never reach the agent. Only categories and neutral labels from closed lists do, so attacker-controlled text cannot be used for prompt injection.
+- **SEC-6: Read-only, named tools.** The MCP server opens public data read-only and exposes only fixed tools with validated parameters. It does not expose raw SQL. The ice tools stage options and never apply them.
 - **SEC-7: Locked-down query engine.** DuckDB opens the data read-only with external access disabled and the configuration locked. The allowed directory holds only public data, because allowed directories can otherwise permit writes.
 - **SEC-8: Secrets out of the repository.** The real allowlist lives in a protected local file outside the repository. It is listed in `.gitignore`.
 - **SEC-9: No sensitive data in git.** Only synthetic fixtures and example files are committed. Scan the history for secrets before the first push and on every change.
+- **SEC-16: ice interface.** frosty's inputs to ice use a closed vocabulary with validated parameters. ice's outputs carry neutral labels and numbers only. There is no apply tool, and each change id is bound to a hash of the base config.
 
 **Should**
 
@@ -168,7 +173,7 @@ Process names, titles, paths and network endpoints can reveal what a user does, 
 - **SEC-12: Dependency hygiene.** Pin versions with a lockfile, run a vulnerability audit in CI, and review new dependencies.
 - **SEC-13: Change history.** Keep ice in git, with signed commits where possible, so every change is attributable and reversible.
 - **SEC-14: Logging.** Log every tool call and every proposal, without logging private data.
-- **SEC-15: Model-provider awareness.** A local model keeps all data on the machine. If frosty uses a hosted model, treat every tool result as leaving the machine, so public chalk and slate must be safe to share on that basis.
+- **SEC-15: Model-provider awareness.** A local model keeps all data on the machine. If frosty uses a hosted model, treat every tool result as leaving the machine, so public chalk, slate and ice outputs must be safe to share on that basis.
 
 ### Code checking
 
@@ -179,7 +184,7 @@ Process names, titles, paths and network endpoints can reveal what a user does, 
 
 ### Out of scope for v0.1
 
-Network exposure, multi-user access, remote MCP servers, and defence against an attacker who already has administrator access to the machine. Any move to a cloud deployment needs its own threat model. Unofficial FanControl plugins that let an AI assistant change curves directly, such as the experimental FanControl.MCP plugin, bypass ice and are not used.
+Network exposure, multi-user access, remote MCP servers, a model inside ice, and defence against an attacker who already has administrator access to the machine. Any move to a cloud deployment needs its own threat model. Unofficial FanControl plugins that let an AI assistant change curves directly, such as the experimental FanControl.MCP plugin, bypass ice and are not used.
 
 ## Model runtime
 
@@ -229,7 +234,7 @@ HWiNFO, FanControl, vendor GPU tools and LM Studio are third-party software unde
 | `nvidia-ml-py` | GPU use per process (alternative to parsing `nvidia-smi`) | M3 |
 | `pyyaml` | Reading config and policy front matter | M1 |
 | `tzdata` | Time zone data on Windows, which has none for Python (installed on Windows only) | M1 |
-| `jsonschema` | Validating ice and proposed diffs | M5 |
+| `jsonschema` | Validating ice's neutral schema and options | M5 |
 | `fastmcp` (or the official `mcp` SDK) | The MCP server | M5 |
 | LLM client library for the chosen provider | Frosty's reasoning, if using a hosted model | M5 |
 | `rainflow` | Thermal cycle counting | After M2 |
@@ -283,13 +288,13 @@ This project is not affiliated with HWiNFO, NVIDIA, LM Studio, Unsloth, Microsof
 ```
 config/    sensors.yaml, allowlist.example.yaml
 policy/    slate_protect.md, silent_night.md, bounds.yaml
-src/       stayfrosty/ (slate/, chalk/, ice/, mcp/, agent/, backtest/)
+src/       stayfrosty/ (slate/, chalk/, ice/, mcp/, frosty/, backtest/)
 tests/     fixtures/ (synthetic data only)
 docs/      decisions.md, design-v0.1.md, images/
 examples/  fancontrol_config.example.json
 ```
 
-All code lives in one package, `stayfrosty`, so that a local `mcp` module cannot shadow the MCP library (decision D-002). `src/stayfrosty/ice/skills.md` documents the FanControl configuration format for ice (decision D-003). The example config is minimal (one fan, one CPU, one GPU, one NVMe drive), so it does not show the logic of a full multi-GPU system.
+All code lives in one package, `stayfrosty`, so that a local `mcp` module cannot shadow the MCP library (decision D-002). The agent subpackage is named `frosty` (decision D-004). `src/stayfrosty/ice/skills.md` documents the FanControl configuration format for ice (decision D-003). The example config is minimal (one fan, one CPU, one GPU, one NVMe drive), so it does not show the logic of a full multi-GPU system.
 
 ## Roadmap
 
@@ -301,7 +306,7 @@ All code lives in one package, `stayfrosty`, so that a local `mcp` module cannot
 | M2 Gold metrics | Minute rollups, sustained-breach events, degree-hours | DuckDB |
 | M3 Chalk | Collector, sanitiser and public Parquet joined to slate | psutil |
 | M4 Backtest | Thermal model fit and replay of logged load under candidate curves | numpy, scipy |
-| M5 Agent | MCP server and frosty emitting validated diffs | LM Studio (default local runtime), FastMCP |
+| M5 Agent | ice option search and intent tools, MCP server, frosty requesting and ranking options, with a baseline comparison against ice alone | LM Studio (default local runtime), FastMCP |
 
 Cycle counting (`rainflow`) is added after M2, once the sustained-heating metrics are validated.
 
@@ -323,8 +328,9 @@ Later: per-process network data and multi-grain gold tables.
 ### Order and gates
 
 1. Finish M1 to M5 first, with LM Studio as the only model runtime.
-2. Treat Tracks A to D as separate decisions, each recorded in `docs/decisions.md` with the entry condition met.
-3. Before any track starts, rerun the licence scan and update the Licences table.
+2. At M5, compare frosty with ice's option search run on a schedule without a model. If frosty adds no measurable gain, reduce its role before adding any track.
+3. Treat Tracks A to D as separate decisions, each recorded in `docs/decisions.md` with the entry condition met.
+4. Before any track starts, rerun the licence scan and update the Licences table.
 
 ## What not to commit
 

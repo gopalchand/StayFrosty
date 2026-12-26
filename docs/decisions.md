@@ -46,6 +46,8 @@ The first layout put top-level packages directly in `src/` (`slate`, `chalk`, `i
 - Imports read `stayfrosty.slate.ingest_clean`. `stayfrosty.mcp` does not hide the MCP library, because imports are absolute.
 - The empty `src/slate/`, `src/chalk/`, `src/ice/`, `src/mcp/` and `src/agent/` placeholder folders are obsolete.
 
+Amended by D-004: the `agent` subpackage is named `frosty`.
+
 ## D-003: ice uses a validating FanControl adapter
 
 - **Status:** accepted, 2026-12-26
@@ -73,3 +75,51 @@ OD-1 blocked the ice schema until a sanitised fan software config existed. The o
 ### Revisit trigger
 
 Reopen if a FanControl release changes the config format, or a test contradicts an Assumed item.
+
+## D-004: ice is a deterministic service exposed to frosty over MCP
+
+- **Status:** accepted, 2026-12-26
+- **Amends:** Z-5, T-8 and T-9, and the `agent` subpackage name in D-002
+
+### Context
+
+The owner wants frosty to be a coordinator that does not know about fan config files or curves. frosty notices when a disturbance (process load) does not lead to an efficient cooling response, and asks ice for options. ice holds the knowledge of the format and the levers. The goal is to minimise noise and fan power while protecting components.
+
+An "ice agent" (a model inside ice) was considered and rejected. It would add a second AI component inside the layer that is meant to be the deterministic check on frosty.
+
+### Decision
+
+1. ice is deterministic code. No model runs inside it.
+2. ice drafts options by a deterministic search over its levers (curve points, hysteresis values and Time Average windows), within `policy/bounds.yaml`. Each option is scored by the backtest, which runs inside ice. Search order and seeds are fixed.
+3. ice is exposed to frosty over MCP at intent level through `describe_levers`, `request_options` and `explain_option`. frosty never sees curve points, config JSON, identifiers or nicknames.
+4. frosty's inputs use a closed vocabulary with validated parameters. ice's outputs carry only neutral labels (such as gpu or nvme) and numbers (new zone rule Z-6).
+5. There is no apply tool. ice stages options with a diff. Each change id is bound to a hash of the base config, and a stale id is rejected. The user loads the validated file (SEC-1).
+6. The objective weights stay in `policy/`. frosty cannot change them. The objective is noise plus an estimated fan power, with protection as a hard constraint.
+7. The `agent` subpackage is renamed `frosty`.
+8. There is no "ice agent". If a second agent is ever needed, name it for its role and record a decision. Candidate names: gritter (prepares or applies changes), rime (reviews proposals), thaw (rollback), floe (monitors after a change).
+
+### Consequences
+
+- T-8 (`get_current_curve`) and T-9 (`run_backtest`) are replaced. The proposal document carries an intent and a change id, not a curve.
+- Z-5 changes: frosty may call ice's tools but cannot write to change control. ice is the only crossing for fan config data (Z-6).
+- The ice tools run behind the MCP server and read the private fan config. OD-5 (a separate OS account or container) becomes more important and is decided at the start of M5.
+- frosty's value has to be shown. At M5, run ice's option search on a schedule with no model and compare it with frosty's choices on logged scenarios.
+- skills.md stays the reference for people and coding tools. No model reads it at run time.
+
+### Risks
+
+| ID | Risk | Mitigation |
+|---|---|---|
+| R-1 | The search overfits the logged load | Held-out evaluation, narrow lever ranges, hard bounds |
+| R-2 | Backtest error ranks options wrongly (OD-2) | Report held-out error. Mark option effects advisory when error is large |
+| R-3 | The fan power estimate is wrong: real fans deviate from the cube law, and fan power is small next to component power | Treat noise as the main term. Keep the power term advisory. Make no claim of system power savings |
+| R-4 | frosty adds nothing over a scheduled ice search | Baseline comparison at M5. Shrink frosty's role if there is no measurable gain |
+| R-5 | The ice tools are a new attack surface | Closed vocabulary, parameter validation, size and rate limits, no apply tool, separate process or account (OD-5) |
+| R-6 | ice output leaks hardware details | Neutral labels from a closed list. Tests with hostile nicknames and identifiers |
+| R-7 | FanControl assumptions in skills.md are wrong | Confirm the Assumed items before M5. Adapter tests on a larger generated fixture |
+| R-8 | A staged option goes stale after the config changes | Bind each change id to a hash of the base config. Reject stale ids |
+| R-9 | Naming and scope drift (an "ice agent" returns) | This decision. A new decision for any new component |
+
+### Revisit trigger
+
+Reopen if the M5 baseline shows frosty adds no value, or if deterministic search cannot find options a human accepts.
