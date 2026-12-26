@@ -12,7 +12,7 @@ audience: humans and AI coding agents
 
 ![StayFrosty control system view](images/stayfrosty-control-system.png)
 
-StayFrosty is a local-first, advisory-only system. It analyses PC sensor logs and process load, separates sustained heating from transient spikes, and proposes change-controlled fan-curve updates that balance protection against noise. The [README](../README.md) gives the overview, security requirements, dependencies and licences.
+StayFrosty is a local-first, advisory-only system. It analyses PC sensor logs and process load, separates sustained heating from transient spikes, and proposes change-controlled fan-curve updates that balance protection against noise. The [README](../README.md) gives the overview, security requirements, dependencies and licences. Design decisions are logged in [decisions.md](decisions.md).
 
 ## 0. How to read this document
 
@@ -78,7 +78,7 @@ There are three zones. Data crosses a boundary only at the points named below.
 |---|---|
 | Z-1 | The HWiNFO64 CSV is private. It may contain machine-identifying labels. Raw logs and bronze data stay in the private zone. |
 | Z-2 | `ingest_clean.py` is the only crossing for sensor data. It maps columns through an allowlist in `config/sensors.yaml` and drops every unmapped column. |
-| Z-3 | `sanitise_chalk.py` is the only crossing for process data. It outputs categories, allowlisted names, HMAC pseudonyms and one-minute buckets. It drops titles, command lines and paths. |
+| Z-3 | `sanitise_chalk.py` is the only crossing for process data. It maps each process to a category from a closed list and outputs only the category and one-minute buckets. It drops process names, titles, command lines and paths (decision D-001). |
 | Z-4 | Nothing in the public zone has a path, credential or connection to the private zone. |
 | Z-5 | frosty has no write access to the change-control zone. It returns a proposal; `ice` validates it. |
 
@@ -89,7 +89,7 @@ There are three zones. Data crosses a boundary only at the points named below.
 | C-1 | `ingest_clean.py` | `src/slate/` | Private to public | HWiNFO CSV, `config/sensors.yaml` | bronze (private), silver (public) |
 | C-2 | `build_slate_gold.py` | `src/slate/` | Public | silver, `policy/slate_protect.md` | slate gold |
 | C-3 | `collect_chalk.py` | `src/chalk/` | Private | live process data (`psutil`, GPU tools) | raw chalk |
-| C-4 | `sanitise_chalk.py` | `src/chalk/` | Private to public | raw chalk, allowlist, HMAC key (outside git) | public chalk silver |
+| C-4 | `sanitise_chalk.py` | `src/chalk/` | Private to public | raw chalk, category allowlist (outside git) | public chalk silver |
 | C-5 | `build_chalk_gold.py` | `src/chalk/` | Public | public chalk silver | chalk gold |
 | C-6 | `mcp_server.py` | `src/mcp/` | Public | slate gold, chalk gold, `policy/`, current curve | nothing (read-only) |
 | C-7 | `backtest.py` | `src/backtest/` | Public | gold data, candidate curve (called by `mcp_server.py` as T-9) | scores |
@@ -113,7 +113,7 @@ All data is Parquet, queried with DuckDB. Polars does ingest and cleaning. DuckD
 | gold | `breach_events` | Public | sensor, start, end, duration_s, peak, degree_hours | One row per sustained-breach event. |
 | gold | `degree_hours_daily` | Public | date, sensor, degree_hours | |
 | private | `chalk_raw` | Private | ts, process, cpu, gpu, mem, disk, net | Never exposed. |
-| silver | `chalk_public` | Public | ts_minute, category, pseudonym_id, cpu_pct, gpu_pct, mem_mb, net | Output of the sanitiser. |
+| silver | `chalk_public` | Public | ts_minute, category, cpu_pct, gpu_pct, mem_mb, net | Output of the sanitiser. Categories only. |
 | gold | `chalk_minute` | Public | ts_minute, category, cpu_pct, gpu_pct, mem_mb | Per-category load. |
 
 ## 6. Metrics
@@ -218,10 +218,10 @@ LM Studio is the default local runtime in M5, so derived data stays on the machi
 | SEC-2 | Validation | ice validates every proposal against bounds. |
 | SEC-3 | Independent fallback | Full-speed fallback in the fan software or BIOS, outside this project. |
 | SEC-4 | Private store isolation | Rules Z-1 to Z-4. |
-| SEC-5 | No free text to the agent | Public chalk has no titles, command lines or paths. |
+| SEC-5 | No free text to the agent | Public chalk holds closed-list categories only (D-001). |
 | SEC-6 | Read-only named tools | Section 9. |
 | SEC-7 | Locked-down query engine | DuckDB read-only, external access off, config locked, public directory only. |
-| SEC-8 | Secrets out of git | HMAC key and allowlist stored outside the repository. |
+| SEC-8 | Secrets out of git | The real category allowlist is stored outside the repository. |
 | SEC-9 | No sensitive data in git | Only synthetic fixtures. Secret scanning in CI. |
 | SEC-12 | Dependency hygiene | Lockfile, pip-audit, licence scan in CI. |
 
@@ -231,7 +231,7 @@ SEC-10, SEC-11, SEC-13, SEC-14 and SEC-15 are described in the README.
 
 - Fixtures: a generator produces synthetic HWiNFO-style CSVs with known spikes, ramps, gaps and renamed sensors. No real logs are committed.
 - Metric tests: a 5 second spike gives no breach (AC-1). A 10 minute ramp gives one breach with the expected duration. Degree-hours match a hand calculation.
-- Property tests: ice rejects any curve that breaks the floor, step limit, monotonic rule or top-of-curve rule. The sanitiser never emits a name outside the allowlist.
+- Property tests: ice rejects any curve that breaks the floor, step limit, monotonic rule or top-of-curve rule. The sanitiser only ever emits a category from the closed list.
 - Zone tests: `ingest_clean.py` drops unmapped columns. A hostile process name in raw chalk does not appear in public chalk. The MCP server cannot reach private paths.
 - Reproducibility: rerunning bronze to gold gives identical gold tables (AC-4).
 - CI: ruff, mypy, pytest, pip-audit, gitleaks, licence scan and CodeQL on every pull request. AI reviewers are advisory only.
@@ -253,7 +253,7 @@ SEC-10, SEC-11, SEC-13, SEC-14 and SEC-15 are described in the README.
 | OD-1 | Fan software JSON structure unknown | Provide a sanitised example before M5. |
 | OD-2 | A first-order thermal model may rank curves poorly | Report held-out error. Fall back to advisory-only scores. |
 | OD-3 | Driver updates rename HWiNFO sensors | Mapping file and a test that flags unmapped sensors. |
-| OD-4 | Whether sanitised process names may reach frosty | Decide before M3. Default is categories only. |
+| OD-4 | Whether sanitised process names may reach frosty | Decided: categories only (D-001, see decisions.md). |
 | OD-5 | Separate OS account or container for the MCP server (a SHOULD) | Decide at M5. |
 | OD-6 | Local model quality | Keep the maths in code. Evaluate before any tuning track. |
 | OD-7 | Component limits are not set here | Take them from vendor specifications. |
@@ -273,5 +273,4 @@ Optional tracks, each with an entry condition and a licence check: A notificatio
 ## 16. Open items
 
 - OD-1 (a sanitised fan software JSON example) blocks the ice schema and adapter, and so M5.
-- OD-4 (whether sanitised process names may reach frosty) must be decided before M3.
 - OD-2, OD-3 and OD-5 to OD-7 are tracked in section 13.

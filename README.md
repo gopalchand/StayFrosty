@@ -8,7 +8,7 @@ StayFrosty is a local-first system that keeps PC components cool enough for a lo
 
 > **Warning:** Changing fan curves can cause overheating and hardware damage. This software is experimental and provided without warranty. Keep an independent hard fallback in your fan software or BIOS.
 
-The detailed design is in [docs/design-v0.1.md](docs/design-v0.1.md).
+The detailed design is in [docs/design-v0.1.md](docs/design-v0.1.md). Design decisions are logged in [docs/decisions.md](docs/decisions.md).
 
 ## Why
 
@@ -37,7 +37,7 @@ CHANGE CONTROL:  ice (validate, translate, diff) -> you review and approve -> fa
 
 1. HWiNFO64 logs sensors to CSV. The CSV and the bronze data are private.
 2. `ingest_clean.py` maps columns through an allowlist, drops everything else and writes silver. `build_slate_gold.py` builds gold tables: minute rollups, sustained-breach events and degree-hours.
-3. `collect_chalk.py` records process load into a private store. `sanitise_chalk.py` is a one-way sanitiser that writes a categorised, pseudonymised public copy, and `build_chalk_gold.py` summarises it.
+3. `collect_chalk.py` records process load into a private store. `sanitise_chalk.py` is a one-way sanitiser that writes a public copy holding only closed-list categories in one-minute buckets, and `build_chalk_gold.py` summarises it.
 4. `mcp_server.py` is a read-only MCP server that exposes named tools over slate and public chalk.
 5. Frosty queries the tools, backtests candidate curves against logged load, and returns a proposal.
 6. `ice` validates the proposal and produces a diff. You review and apply the change. The fan software keeps its own hard fallback.
@@ -113,6 +113,7 @@ Gold tables exist at different time resolutions (for example 1 second, 1 minute,
 | Polars for ingest and cleaning, DuckDB SQL for rollups and metrics | Polars is fast and strict on wide Parquet data and scans lazily. DuckDB handles windows, rollups and joins in SQL, so no index-based time-series code is needed. The two exchange data through Arrow. |
 | Bronze, silver, gold stages | Raw data stays reproducible; summaries can be rebuilt at any time. |
 | Public and private zones | Raw sensor logs and process data can reveal the machine and what a user does, so the raw versions never reach the agent. |
+| Categories only for process data | Process names are text that third parties partly control, and they reveal what the user runs. A closed list of categories cannot carry instructions (decision D-001). |
 | Named tools, not free SQL | The agent can only ask bounded, tested questions. |
 | Maths in code, reasoning in the agent | Results are reproducible and testable. |
 | Agent proposes, human approves | A wrong fan curve can damage hardware. |
@@ -125,9 +126,9 @@ Process names, titles, paths and network endpoints can reveal what a user does, 
 
 - The HWiNFO64 CSV and bronze data are private. `ingest_clean.py` is the only code that reads them. It maps columns through an allowlist and drops the rest before anything reaches silver.
 - Raw chalk is stored separately from public chalk.
-- One sanitiser is the only code that reads the private chalk store. It uses an allowlist, HMAC pseudonyms and time bucketing.
+- One sanitiser is the only code that reads the private chalk store. It maps each process to a category from a closed list and buckets time. Only categories leave the private zone. No process names or pseudonyms do (decision D-001).
 - The MCP server opens only the public data, read-only, and cannot reach private paths.
-- Secrets (the HMAC key, the real allowlist) are kept out of the repository.
+- The real allowlist is kept out of the repository.
 
 ## Security
 
@@ -139,7 +140,7 @@ Process names, titles, paths and network endpoints can reveal what a user does, 
 |---|---|---|
 | Fan configuration (ice) | Tampering, or an unreviewed or bad change | Overheating and hardware damage |
 | Private process data | Leaking into the agent's view, logs, or the repository | Reveals what the user runs, browses or works on |
-| HMAC key and real allowlist | Theft or accidental commit | Pseudonyms can be reversed |
+| Real allowlist | Theft or accidental commit | Reveals which applications you run |
 | The agent (frosty) | Prompt injection through text in the data it reads | Unsafe or misleading proposals |
 | MCP server and query engine | Over-privileged access to the user's files | Data exposure or file changes |
 | Data files | Corrupted or maliciously crafted files | Crashes or unexpected behaviour |
@@ -154,10 +155,10 @@ Process names, titles, paths and network endpoints can reveal what a user does, 
 - **SEC-2: Validation.** Every proposal passes schema checks and the hard bounds in `bounds.yaml` (duty floor, maximum step, top-of-curve rule) before it can be applied.
 - **SEC-3: Independent fallback.** The fan software or BIOS keeps a full-speed fallback above a high temperature that this project cannot modify.
 - **SEC-4: Private store isolation.** Only the sanitiser reads private chalk, and only `ingest_clean.py` reads the private HWiNFO CSV and bronze data. The MCP server and the agent have no path, credential or connection to either.
-- **SEC-5: No free text to the agent.** Process names, window titles and command lines never reach the agent. Only allowlisted names, categories and pseudonyms do, so attacker-controlled text cannot be used for prompt injection.
+- **SEC-5: No free text to the agent.** Process names, window titles and command lines never reach the agent. Only categories from a closed list do, so attacker-controlled text cannot be used for prompt injection.
 - **SEC-6: Read-only, named tools.** The MCP server opens public data read-only and exposes only fixed tools with validated parameters. It does not expose raw SQL.
 - **SEC-7: Locked-down query engine.** DuckDB opens the data read-only with external access disabled and the configuration locked. The allowed directory holds only public data, because allowed directories can otherwise permit writes.
-- **SEC-8: Secrets out of the repository.** The HMAC key and the real allowlist live in the operating system's credential store or a protected local file. They are listed in `.gitignore`.
+- **SEC-8: Secrets out of the repository.** The real allowlist lives in a protected local file outside the repository. It is listed in `.gitignore`.
 - **SEC-9: No sensitive data in git.** Only synthetic fixtures and example files are committed. Scan the history for secrets before the first push and on every change.
 
 **Should**
@@ -228,7 +229,6 @@ HWiNFO, vendor GPU tools and LM Studio are third-party software under their own 
 | `nvidia-ml-py` | GPU use per process (alternative to parsing `nvidia-smi`) | M3 |
 | `pyyaml` | Reading config and policy front matter | M1 |
 | `jsonschema` | Validating ice and proposed diffs | M5 |
-| `keyring` | Reading the HMAC key from the Windows credential store | M3 |
 | `fastmcp` (or the official `mcp` SDK) | The MCP server | M5 |
 | LLM client library for the chosen provider | Frosty's reasoning, if using a hosted model | M5 |
 | `rainflow` | Thermal cycle counting | After M2 |
@@ -256,7 +256,7 @@ Convert Polars data with `.to_numpy()` when passing it to scipy, matplotlib or `
 - No cloud analytics or storage services in v0.1. A hosted model is optional (see SEC-15).
 - No web server, open port, Spark or Hadoop.
 
-API keys for a hosted model and the HMAC key must never be committed (SEC-8).
+API keys for a hosted model and the real allowlist must never be committed (SEC-8).
 
 ## Licences
 
@@ -296,7 +296,7 @@ examples/  fan_curves.example.json
 |---|---|---|
 | M1 Ingest | Repo setup and CI (ruff, mypy, pytest, pip-audit, gitleaks, licence scan, CodeQL). HWiNFO CSV to typed Parquet (bronze, silver). | Polars, PyArrow |
 | M2 Gold metrics | Minute rollups, sustained-breach events, degree-hours | DuckDB |
-| M3 Chalk | Collector, sanitiser and public Parquet joined to slate | psutil, keyring |
+| M3 Chalk | Collector, sanitiser and public Parquet joined to slate | psutil |
 | M4 Backtest | Thermal model fit and replay of logged load under candidate curves | numpy, scipy |
 | M5 Agent | MCP server and frosty emitting validated diffs | LM Studio (default local runtime), FastMCP |
 
@@ -325,7 +325,7 @@ Later: per-process network data and multi-grain gold tables.
 
 ## What not to commit
 
-No real logs, private chalk, HMAC keys, real allowlists, or personal fan configurations. Use synthetic fixtures and example files only. Do not include hostnames, usernames, serial numbers or exact hardware lists in examples.
+No real logs, private chalk, real allowlists, or personal fan configurations. Use synthetic fixtures and example files only. Do not include hostnames, usernames, serial numbers or exact hardware lists in examples.
 
 ## Licence
 
