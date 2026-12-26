@@ -2,7 +2,7 @@
 
 Read this before writing or changing any code that touches FanControl JSON. ice is deterministic code and this file is its reference for the format. frosty never sees the raw JSON (design section 8).
 
-Status: draft. It is based on one minimal synthetic example (config version 291) and on facts the owner supplied, including a fuller sanitised config that is not committed.
+Status: draft, reviewed on 2026-12-26. It is based on one minimal synthetic example (config version 291), on the owner's fuller sanitised config (placeholders for identifiers, not committed) and on the FanControl documentation.
 
 ## 1. Sources and evidence tags
 
@@ -14,6 +14,7 @@ Tags:
 
 - **File**: seen in the example file, or in the owner's fuller config.
 - **Docs**: stated in the FanControl documentation or release page.
+- **Community**: stated in a public discussion or issue, not by the documentation. Treat as likely, not certain.
 - **Reported**: the owner's claim, from another LLM's analysis of a log. Not verified by this project.
 - **Assumed**: a working assumption. A test or an app check must confirm it before ice relies on it.
 
@@ -62,15 +63,25 @@ Consequence: the sensor names in the local `config/sensors.yaml` should match th
 |---|---|---|
 | `__VERSION__` | Config version, a string (`"291"`) | File |
 | `FanControl.Controls[]` | One per fan header: `NickName`, `Identifier`, `SelectedFanCurve.Name`, `SelectedOffset`, `SelectedStart`, `SelectedStop`, `MinimumPercent`, `MaximumPercent`, `SelectedCommandStepUp`, `SelectedCommandStepDown`, `Calibration` | File |
-| `Calibration` | List of `[percent, rpm, flag]`. Gives the RPM measured at each duty step | File |
+| Other control keys | `IsHidden`, `Enable`, `PairedFanSensor` (with `Identifier` and `Mode`), `ManualControl`, `ManualControlValue`, `ForceApply`. Opaque to ice: copy unchanged | File |
+| `SelectedOffset`, `SelectedStart`, `SelectedStop` | Percent. Offset is added to the curve value. Start is the value used to kick a fan out of a stop. Stop is the value below which the control snaps to 0 percent | Docs |
+| `SelectedCommandStepUp`, `SelectedCommandStepDown` | Maximum rate of change going up and down, in percent. The time unit is not documented. A user issue says per second | Docs, Community |
+| `Calibration` | List of `[percent, rpm, flag]`. Gives the RPM measured at each duty step. The flag is `false` on every row in the owner's config and its meaning is unknown. It may mark calibration avoid points | File, Assumed |
 | `FanControl.CustomSensors[]` | Time Average: `SelectedTempSource`, `SelectedTime` (seconds). Mix: `SelectedSensors`, `SelectedMixFunction` | File, Docs |
 | `FanControl.FanCurves[]` | Graph: `Points`, `SelectedTempSource`, `HysteresisConfig`. Mix: `SelectedFanCurves`, `SelectedMixFunction`. Flat: `Percent` | File, Docs |
+| Graph curve limits | `MinimumTemperature` (20), `MaximumTemperature` (120), `MaximumCommand` (100) and `CommandMode`. Read-only for ice | File |
 | `Points` | Strings of the form `temperature,percent`, for example `45,25` | File |
 | `HysteresisConfig` | `ResponseTimeUp`, `ResponseTimeDown`, `HysteresisValueUp`, `HysteresisValueDown`, `IgnoreHysteresisAtLimits` | File |
 | `FanControl.FanSensors[]` | Fan RPM sensors | File |
 | `Sensors`, `MainWindow` | App settings. Opaque to ice | File |
 
-Docs describe hysteresis as the minimum temperature difference needed for a change to occur. The units and exact behaviour of response times are not confirmed. **Assumed**
+### Hysteresis and response time
+
+The documentation describes hysteresis as the minimum temperature difference needed for a change, and response time as the minimum time for a change (**Docs**). A community explanation adds that hysteresis is stateful. It remembers the temperature at the last change, and a new change fires after the temperature has stayed at least the hysteresis value away from that point for the full response time, in consecutive seconds (**Community**).
+
+The values in the owner's config (hysteresis 3 to 8, response time 2 to 10) fit degrees C and seconds (**File**). Up and Down have separate values.
+
+Some third-party pages describe response time as smoothing of the speed command. That conflicts with the documentation and is not used here. The backtest models a dwell trigger until a log shows otherwise.
 
 ## 5. Mix function numbers
 
@@ -79,10 +90,14 @@ The two enums are different. Copy both numbers unchanged.
 | Where | Value | Meaning | Tag |
 |---|---|---|---|
 | Fan curve Mix (`FanCurves[].SelectedMixFunction`) | 0 | Max: the highest duty of the sub-curves | Reported |
-| Sensor Mix (`CustomSensors[].SelectedMixFunction`) | 1 | Max: the highest of the sensors | Reported |
-| Any other value | unknown | Docs list Max, Min, Average, Sum and Subtract for curve mixes, but not their numbers | Docs |
+| Sensor Mix (`CustomSensors[].SelectedMixFunction`) | 1 | Max: the highest of the sensors | File |
+| Any other value | unknown | Docs list Max, Min, Average, Sum and Subtract for curve and sensor mixes, but not their numbers | Docs |
 
-Evidence for the first row, as reported by the owner: in the log `logging-20261226-4.CSV` at idle, the five curves sat near 23, 29, 35, 29 and 33 percent, and the fan locked near 35 percent. That fits Max, not an average of about 30. The second row comes from sensors named Max that use 1. ice must treat any other value as opaque and refuse to edit a curve that uses it.
+Evidence for the first row, as reported by the owner: in the log `logging-20261226-4.CSV` at idle, the five curves sat near 23, 29, 35, 29 and 33 percent, and the fan locked near 35 percent. That fits Max, not an average of about 30. The one curve mix in the owner's config uses 0, but a nickname is user text and does not prove the function.
+
+The second row has File support: every sensor mix in the owner's config is nicknamed Max and uses 1. Nicknames are user text, so this supports the claim and does not prove it.
+
+ice must treat any other value as opaque and refuse to edit a curve that uses it.
 
 ## 6. Simplified pseudocode
 
@@ -93,10 +108,10 @@ def fan_duty(control, temps, history):
     curve = curves[control["SelectedFanCurve"]["Name"]]
     duty = evaluate(curve, temps, history) + control["SelectedOffset"]
     duty = clamp(duty, control["MinimumPercent"], control["MaximumPercent"])
-    duty = start_stop(duty, control["SelectedStart"], control["SelectedStop"])  # assumed
+    duty = start_stop(duty, control["SelectedStart"], control["SelectedStop"])  # docs
     return step_limit(
         duty, control["SelectedCommandStepUp"], control["SelectedCommandStepDown"]
-    )  # assumed
+    )  # docs; time unit unconfirmed
 
 
 def evaluate(curve, temps, history):
@@ -143,13 +158,13 @@ The fan starts at 35 percent, so it runs. Linear interpolation of the fan's `Cal
 | `HysteresisConfig` values | Within `policy/bounds.yaml` |
 | `SelectedTime` of Time Average sensors | Within `policy/bounds.yaml` |
 
-Everything else is read-only: identifiers, nicknames, curve and sensor references, mix function numbers, `Calibration`, start and stop, min and max percent, step limits, `Sensors` and `MainWindow`. Unknown keys must be copied through unchanged. ice must not add or remove controls, curves or sensors.
+Everything else is read-only: identifiers, nicknames, curve and sensor references, mix function numbers, `Calibration`, start and stop, min and max percent, step limits, curve limits (`MinimumTemperature`, `MaximumTemperature`, `MaximumCommand`, `CommandMode`), `Sensors` and `MainWindow`. Unknown keys must be copied through unchanged. ice must not add or remove controls, curves or sensors.
 
 ## 9. Validation rules for a proposed file
 
 1. The file parses as JSON and `__VERSION__` is one the adapter knows.
 2. Every reference resolves: curve names, sensor identifiers and `SelectedFanCurves` entries exist.
-3. Each `Points` entry is `temperature,percent` with numbers, and temperatures strictly increase.
+3. Each `Points` entry is `temperature,percent` with numbers, temperatures strictly increase, and every temperature lies within the curve's `MinimumTemperature` and `MaximumTemperature`.
 4. Duty never decreases as temperature rises.
 5. The top point reaches 100 percent at a temperature below the throttle point in `policy/slate_protect.md`.
 6. No duty below the floor in `policy/bounds.yaml`, and no step between points larger than the maximum step.
@@ -162,13 +177,27 @@ Everything else is read-only: identifiers, nicknames, curve and sensor reference
 - A control can be enabled but hidden on a flat 0 percent curve. ice should warn, not change it.
 - `MinimumPercent` is 0 on every control, so the app does not enforce a floor. The floor comes from ice.
 - Calibration shows 0 rpm at the lowest steps. Below the start and stop values the fan does not spin.
+- `SelectedStart` is above `SelectedStop` on every enabled control, by 3 to 5 percentage points.
+- The nickname of a curve or sensor is user text. Do not infer a mix function from it.
+- The third value in every calibration row is `false`.
 
-## 11. To confirm before M5
+## 11. Review status
 
-- Linear interpolation between points, and flat output outside the first and last points.
-- Units of `SelectedOffset`, `SelectedStart` and `SelectedStop`.
-- How response time and hysteresis combine, and their units.
-- The numbers for Min, Average, Sum and Subtract, if ice ever needs them.
-- Whether newer config versions change any field names.
-- Calibration avoid points: the release notes describe a setting that stops a fan from running at chosen percentages (**Docs**). The example has no such field, so ice must copy unknown keys unchanged. Once the field is understood, ice must never propose a duty that lands on an avoid point.
-- Adapter tests must use a larger generated fixture that covers everything in section 2, "What a full system adds". The minimal example is not enough.
+### Confirmed or supported (reviewed 2026-12-26)
+
+- Units of offset, start and stop are percent (Docs, and the config values fit the calibration steps).
+- Hysteresis is in degrees and response time is in seconds, with the dwell behaviour in section 4 (Docs, Community, File).
+- Sensor mix number 1 is Max (File, from the owner's config).
+- The adapter target, version 291, is the current release listed on a download page dated 2026-12-25. The version gate remains the standing rule for newer versions.
+
+### Still to confirm before M5
+
+Each test uses a copy of the config in the FanControl UI, loaded with `-c`. Never edit the live config.
+
+- Graph curve output outside the first and last points, and its link to `MinimumTemperature` and `MaximumTemperature`. The docs state the behaviour only for the Linear curve. Test: compare a log of fan duty with the curve below the first point.
+- Interpolation between points is linear. Same test.
+- Curve mix numbers: Max is 0 (Reported). Change a test curve mix to Min, Average, Sum and Subtract and compare the saved `SelectedMixFunction` values.
+- Sensor mix numbers other than Max. Same test on a test sensor mix, if ice ever needs them.
+- Calibration avoid points: release notes describe a setting that stops a fan from running at chosen percentages (**Docs**). Tick one on a test step and check whether the third calibration value becomes `true`. Once understood, ice must never propose a duty that lands on an avoid point. Until then, copy the field unchanged.
+- The time unit of the step limits (percent per what).
+- Adapter tests must use a larger generated fixture that covers everything in section 2, "What a full system adds". The minimal example is not enough. The owner's fuller config can be the template for the generator, but it is not committed.
