@@ -1,0 +1,27 @@
+# Sensor allowlist and parsing settings for ingest_clean.py (decision Z-2).
+#
+# Only columns listed under "sensors" leave the private zone. Every other HWiNFO
+# column is dropped before silver. Labels must match the CSV header exactly.
+# Add your own labels here; keep hostnames, serial numbers and hardware lists out
+# of this public file and put machine-specific labels in a local copy instead.
+version: 1
+
+# IANA name of the time zone HWiNFO logged in. HWiNFO writes local time.
+timezone: UTC
+
+# Format of "Date" and "Time" joined by a space (chrono syntax, as used by Polars).
+# HWiNFO's default is day.month.year and hh:mm:ss.mmm.
+datetime_format: "%d.%m.%Y %H:%M:%S%.3f"
+date_column: Date
+time_column: Time
+
+# A reading is flagged as a gap if the time since the previous reading is more than
+# gap_factor times the median interval.
+gap_factor: 3.0
+
+sensors:
+  - {label: "CPU Package Power [W]", name: cpu_package_power_w, unit: W}
+  - {label: "Core Max [°C]", name: cpu_core_max_temp_c, unit: C}
+  - {label: "CPU (Tctl/Tdie) [°C]", name: cpu_tctl_tdie_temp_c, unit: C}
+  - {label: "GPU Temperature [°C]", name: gpu_temp_c, unit: C}
+  - {label: "GPU Power [W]", name: gpu_power_w, unit: W}
