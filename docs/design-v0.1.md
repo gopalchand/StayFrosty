@@ -92,7 +92,7 @@ There are three zones. Data crosses a boundary only at the points named below.
 | C-4 | `sanitise_chalk.py` | `src/chalk/` | Private to public | raw chalk, allowlist, HMAC key (outside git) | public chalk silver |
 | C-5 | `build_chalk_gold.py` | `src/chalk/` | Public | public chalk silver | chalk gold |
 | C-6 | `mcp_server.py` | `src/mcp/` | Public | slate gold, chalk gold, `policy/`, current curve | nothing (read-only) |
-| C-7 | `backtest.py` | `src/backtest/` | Public | gold data, candidate curve | scores |
+| C-7 | `backtest.py` | `src/backtest/` | Public | gold data, candidate curve (called by `mcp_server.py` as T-9) | scores |
 | C-8 | frosty agent | `src/agent/` | Public | MCP tools only | a proposal document |
 | C-9 | ice | `src/ice/` | Change control | proposal, `policy/bounds.yaml` | validated curve, fan software JSON, diff |
 | C-10 | policy | `policy/` | Public, read-only to frosty | | |
@@ -270,8 +270,8 @@ Optional tracks, each with an entry condition and a licence check: A notificatio
 | `stayfrosty-trust-zones.png` | Private, public and change-control zones (Z-1 to Z-5) |
 | `stayfrosty-code-and-files.png` | Python modules, files in git, data on disk |
 
-## 16. Known follow-ups
+## 16. Open items
 
-- The code-and-files image has no arrow joining `backtest.py` to the MCP server (tool T-9).
-- A data-flow image is not yet added.
-- Open decisions OD-1 to OD-7 are unresolved.
+- OD-1 (a sanitised fan software JSON example) blocks the ice schema and adapter, and so M5.
+- OD-4 (whether sanitised process names may reach frosty) must be decided before M3.
+- OD-2, OD-3 and OD-5 to OD-7 are tracked in section 13.
