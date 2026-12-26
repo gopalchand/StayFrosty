@@ -1,0 +1,40 @@
+# Real data: never commit
+data/
+*.parquet
+*.csv
+*.log
+!tests/fixtures/**
+!examples/**
+
+# Secrets
+.env
+.env.*
+*.key
+*.pem
+secrets/
+allowlist.yaml
+config/allowlist.yaml
+hmac*
+
+# Personal fan configuration (examples only in examples/)
+ice/*.json
+!examples/*.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.hypothesis/
+*.egg-info/
+dist/
+build/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
