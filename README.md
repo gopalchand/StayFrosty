@@ -110,8 +110,7 @@ Gold tables exist at different time resolutions (for example 1 second, 1 minute,
 | Choice | Why |
 |---|---|
 | Parquet for storage | Small, typed, fast, and readable by many tools. Not tied to one product. |
-| DuckDB for queries | Runs SQL directly on Parquet files, with no server to install or manage. |
-| Polars for ingest and cleaning, DuckDB SQL for rollups and metrics | Polars is fast and strict on wide Parquet data and scans lazily. DuckDB handles windows, rollups and joins in SQL, so no index-based time-series code is needed. The two exchange data through Arrow. |
+| Polars for ingest, cleaning and gold tables; DuckDB for the MCP query layer | Polars is fast and strict on wide Parquet data and scans lazily. The filter and the breach detection are sequential, so they run as tested plain-Python functions (decision D-005). DuckDB runs read-only SQL over the public Parquet files behind the MCP tools. The two exchange data through Arrow. |
 | Bronze, silver, gold stages | Raw data stays reproducible; summaries can be rebuilt at any time. |
 | Public and private zones | Raw sensor logs and process data can reveal the machine and what a user does, so the raw versions never reach the agent. |
 | Categories only for process data | Process names are text that third parties partly control, and they reveal what the user runs. A closed list of categories cannot carry instructions (decision D-001). |
@@ -226,10 +225,10 @@ HWiNFO, FanControl, vendor GPU tools and LM Studio are third-party software unde
 
 | Package | Used for | Milestone |
 |---|---|---|
-| `polars` | Ingest and cleaning of HWiNFO data into typed Parquet (lazy scans read only the columns needed) | M1 |
+| `polars` | Ingest and cleaning of HWiNFO data into typed Parquet, and the gold tables (lazy scans read only the columns needed) | M1 |
 | `pyarrow` | Reading and writing Parquet; used by DuckDB's Polars integration | M1 |
-| `duckdb` | SQL over Parquet; the query engine behind the MCP tools | M2 |
-| `numpy`, `scipy` | Filtering, projection and fitting the thermal model | M2, M4 |
+| `duckdb` | SQL over Parquet; the query engine behind the MCP tools | M5 |
+| `numpy`, `scipy` | Projection and fitting the thermal model | M4 |
 | `psutil` | Per-process CPU, memory, disk and system network | M3 |
 | `nvidia-ml-py` | GPU use per process (alternative to parsing `nvidia-smi`) | M3 |
 | `pyyaml` | Reading config and policy front matter | M1 |
@@ -303,10 +302,10 @@ All code lives in one package, `stayfrosty`, so that a local `mcp` module cannot
 | Milestone | Deliverable | Tools introduced |
 |---|---|---|
 | M1 Ingest | Repo setup and CI (ruff, mypy, pytest, pip-audit, gitleaks, licence scan, CodeQL). HWiNFO CSV to typed Parquet (bronze, silver). | Polars, PyArrow |
-| M2 Gold metrics | Minute rollups, sustained-breach events, degree-hours | DuckDB |
+| M2 Gold metrics | Minute rollups, sustained-breach events, degree-hours | Polars, plain-Python maths (decision D-005) |
 | M3 Chalk | Collector, sanitiser and public Parquet joined to slate | psutil |
 | M4 Backtest | Thermal model fit and replay of logged load under candidate curves | numpy, scipy |
-| M5 Agent | ice option search and intent tools, MCP server, frosty requesting and ranking options, with a baseline comparison against ice alone | LM Studio (default local runtime), FastMCP |
+| M5 Agent | ice option search and intent tools, MCP server, frosty requesting and ranking options, with a baseline comparison against ice alone | LM Studio (default local runtime), FastMCP, DuckDB |
 
 Cycle counting (`rainflow`) is added after M2, once the sustained-heating metrics are validated.
 

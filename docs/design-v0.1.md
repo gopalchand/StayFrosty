@@ -93,7 +93,7 @@ All code lives in the `stayfrosty` package under `src/` (decisions D-002 and D-0
 | ID | File | Location | Zone | Reads | Writes |
 |---|---|---|---|---|---|
 | C-1 | `ingest_clean.py` | `src/stayfrosty/slate/` | Private to public | HWiNFO CSV, `config/sensors.yaml` | bronze (private), silver (public) |
-| C-2 | `build_slate_gold.py` | `src/stayfrosty/slate/` | Public | silver, `policy/slate_protect.md` | slate gold |
+| C-2 | `build_slate_gold.py` | `src/stayfrosty/slate/` | Public | silver, protection parameters (from `policy/slate_protect.md` once its loader exists) | slate gold |
 | C-3 | `collect_chalk.py` | `src/stayfrosty/chalk/` | Private | live process data (`psutil`, GPU tools) | raw chalk |
 | C-4 | `sanitise_chalk.py` | `src/stayfrosty/chalk/` | Private to public | raw chalk, category allowlist (outside git) | public chalk silver |
 | C-5 | `build_chalk_gold.py` | `src/stayfrosty/chalk/` | Public | public chalk silver | chalk gold |
@@ -103,12 +103,13 @@ All code lives in the `stayfrosty` package under `src/` (decisions D-002 and D-0
 | C-9 | ice | `src/stayfrosty/ice/` | Change control | intent, `policy/bounds.yaml`, the private fan config, backtest scores | staged options, validated curve, fan software JSON, diff |
 | C-10 | policy | `policy/` | Public, read-only to frosty | | |
 | C-11 | config | `config/` | | | |
+| C-12 | `metrics.py` | `src/stayfrosty/slate/` | Public | plain sequences passed in by `build_slate_gold.py` | nothing (pure functions, decision D-005) |
 
 ![StayFrosty code and files view](images/stayfrosty-code-and-files.png)
 
 ## 5. Data design
 
-All data is Parquet, queried with DuckDB. Polars does ingest and cleaning. DuckDB SQL builds gold tables. Timestamps are UTC. Canonical column names come from `config/sensors.yaml`.
+All data is Parquet. Polars does ingest and cleaning, and writes the gold tables using the plain-Python maths in `metrics.py` (decision D-005). DuckDB is the read-only query engine behind the MCP tools (M5). Timestamps are UTC. Canonical column names come from `config/sensors.yaml`.
 
 | Layer | Table | Zone | Key columns | Notes |
 |---|---|---|---|---|
@@ -116,7 +117,7 @@ All data is Parquet, queried with DuckDB. Polars does ingest and cleaning. DuckD
 | silver | `sensors` | Public | ts_utc, canonical sensor columns (typed) | Allowlisted columns only. Gaps flagged. |
 | silver | `fan_state` | Public | ts_utc, fan_id, duty_pct, rpm, ice_version | Separates load effects from earlier curve changes. |
 | gold | `minute_stats` | Public | ts_minute, sensor, mean, min, max, p95 | 1 second and 15 minute grains later. |
-| gold | `breach_events` | Public | sensor, start, end, duration_s, peak, degree_hours | One row per sustained-breach event. |
+| gold | `breach_events` | Public | sensor, start, end, duration_s, peak, peak_filtered, degree_hours | One row per sustained-breach event. `peak` is the raw peak. |
 | gold | `degree_hours_daily` | Public | date, sensor, degree_hours | |
 | private | `chalk_raw` | Private | ts, process, cpu, gpu, mem, disk, net | Never exposed. |
 | silver | `chalk_public` | Public | ts_minute, category, cpu_pct, gpu_pct, mem_mb, net | Output of the sanitiser. Categories only. |
@@ -129,13 +130,17 @@ All parameters come from `policy/slate_protect.md` and `policy/silent_night.md`.
 | ID | Metric | Definition |
 |---|---|---|
 | M-1 | Filtered temperature | `Tf[k] = Tf[k-1] + a * (T[k] - Tf[k-1])`, with `a = 1 - exp(-dt / tau)`. `tau` is near the heatsink time constant, fitted from data. |
-| M-2 | Sustained breach | `Tf` stays above the threshold for at least `persistence_s`, with hysteresis `hysteresis_c` to prevent chatter. |
+| M-2 | Sustained breach | An event starts at the first sample where `Tf` is above the threshold. It ends when `Tf` falls below the threshold minus `hysteresis_c`, or at a gap in the log. It counts only if it lasts at least `persistence_s`. |
 | M-3 | Trend and projection | Least-squares slope of `Tf` over `window_s`. Projected value is `Tf + slope * horizon_s`. |
 | M-4 | Throttle override | Raw temperature within `margin_c` of the throttle point triggers an immediate ramp. The top of the ice curve MUST reach full duty. |
-| M-5 | Degree-hours | Integral of `max(0, T - T_ref) dt`, in degree-hours. |
+| M-5 | Degree-hours | Integral of `max(0, T - T_ref) dt` over the raw temperature, in degree-hours. Each sample after the first adds its excess times the time since the previous sample. Intervals that end on a gap are skipped. |
 | M-6 | Thermal cycles | Rainflow count on `Tf` weighted by swing. Deferred until after M2. |
 | M-7 | Noise cost | Integral of `w(t) * noise_dB(duty(t)) dt` from the fan calibration table, plus a penalty on speed-change frequency. |
 | M-8 | Fan power estimate | Sum over fans of `P_rated * (rpm / rpm_max)^3`, from logged RPM and rated fan power. Fan affinity laws suggest power rises roughly with the cube of speed ([Wikipedia: Affinity laws](https://en.wikipedia.org/wiki/Affinity_laws)), but real fans deviate, so scores that use it are advisory. Rated power comes from fan specifications (OD-7). |
+
+### Implementation status
+
+M-1, M-2 and M-5, and the minute statistics, are implemented in `src/stayfrosty/slate/metrics.py` as plain-Python functions with no default thresholds (decision D-005). M-3 and M-4 are not implemented yet. M-6 is deferred. M-7 and M-8 belong to ice and the backtest (M4 and M5).
 
 ### Objective
 
@@ -244,7 +249,7 @@ SEC-10, SEC-11, SEC-13, SEC-14 and SEC-15 are described in the README.
 
 - Fixtures: a generator produces synthetic HWiNFO-style CSVs with known spikes, ramps, gaps and renamed sensors. No real logs are committed.
 - Adapter fixtures: the public example is minimal, so a generator also builds a larger synthetic FanControl config with several GPUs and NVMe drives, motherboard sensors, flat curves, hidden controls and duplicate fan sensors. No real config is committed.
-- Metric tests: a 5 second spike gives no breach (AC-1). A 10 minute ramp gives one breach with the expected duration. Degree-hours match a hand calculation.
+- Metric tests: a 5 second spike gives no breach (AC-1). A 10 minute ramp gives one breach with the expected duration. Degree-hours match a hand calculation. The tests of the maths in `metrics.py` need no data-frame library. Test thresholds are synthetic and are not guidance for any component.
 - Property tests: ice rejects any option that breaks the floor, step limit, monotonic rule or top-of-curve rule. The sanitiser only ever emits a category from the closed list.
 - Intent API tests: free text or out-of-vocabulary parameters are rejected. A hostile nickname or identifier in a fan config never appears in ice output (AC-5, Z-6). The same inputs give the same options (AC-6). A stale change id is rejected.
 - Zone tests: `ingest_clean.py` drops unmapped columns. A hostile process name in raw chalk does not appear in public chalk. The MCP server cannot reach private paths.
@@ -257,7 +262,7 @@ SEC-10, SEC-11, SEC-13, SEC-14 and SEC-15 are described in the README.
 | Milestone | Deliverable | Done when |
 |---|---|---|
 | M1 Ingest | Repo CI, `ingest_clean.py`, `config/sensors.yaml` | Fixture CSV round-trips and unmapped columns are dropped. CI green. |
-| M2 Gold metrics | `build_slate_gold.py` | Spike and ramp tests pass. |
+| M2 Gold metrics | `build_slate_gold.py`, `metrics.py` | Spike and ramp tests pass. Thresholds read from `policy/slate_protect.md`. |
 | M3 Chalk | `collect_chalk.py`, `sanitise_chalk.py`, `build_chalk_gold.py` | Zone and injection tests pass. |
 | M4 Backtest | `backtest.py`, thermal model fit | Held-out error reported. Ranking sanity checks pass. |
 | M5 Agent | ice (option search, intent tools), `mcp_server.py`, frosty requesting and ranking options | End-to-end option staged, validated and diffed. Baseline comparison reported. |
@@ -278,6 +283,7 @@ SEC-10, SEC-11, SEC-13, SEC-14 and SEC-15 are described in the README.
 | OD-10 | The ice interface is a new attack and leakage surface (D-004 R-5, R-6) | Closed vocabulary, neutral outputs, leakage tests, process isolation (OD-5). |
 | OD-11 | Staged options can go stale (D-004 R-8) | Bind change ids to a config hash. Reject stale ids. |
 | OD-12 | Deterministic search may overfit the logged load (D-004 R-1) | Held-out evaluation, narrow lever ranges, hard bounds. |
+| OD-13 | The gold build runs its sequential maths in Python (D-005) | Fine for the scaffold. Revisit if a full build on real logs takes more than a few minutes. |
 
 ## 14. Roadmap beyond v0.1
 
@@ -296,4 +302,5 @@ All three images reflect decision D-004.
 ## 16. Open items
 
 - The Assumed items in skills.md section 11 must be confirmed before M5. OD-1 no longer blocks the ice schema.
-- OD-2, OD-3 and OD-5 to OD-12 are tracked in section 13.
+- M2 still needs the `policy/slate_protect.md` thresholds, taken from component specifications (OD-7), and the loader that reads them.
+- OD-2, OD-3 and OD-5 to OD-13 are tracked in section 13.

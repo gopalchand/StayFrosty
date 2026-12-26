@@ -123,3 +123,32 @@ An "ice agent" (a model inside ice) was considered and rejected. It would add a 
 ### Revisit trigger
 
 Reopen if the M5 baseline shows frosty adds no value, or if deterministic search cannot find options a human accepts.
+
+## D-005: The gold build uses Polars and plain-Python maths
+
+- **Status:** accepted, 2026-12-26
+- **Amends:** the statement in design section 5 and the README that DuckDB SQL builds the gold tables
+
+### Context
+
+The M2 scaffold computes the filtered temperature (M-1) and the sustained-breach events (M-2). Both are sequential: each output depends on the previous state, the samples are irregularly spaced, and the breach detector needs hysteresis and gap handling. SQL window functions express this poorly. Polars is already a dependency since M1, and plain functions on lists are easy to test without a data-frame library.
+
+### Decision
+
+1. `src/stayfrosty/slate/metrics.py` holds the maths as pure Python functions on sequences. No threshold has a default, because safe values come from policy and component specifications (OD-7).
+2. `src/stayfrosty/slate/build_slate_gold.py` reads one silver file with Polars, calls the functions and writes the gold tables as Parquet. Protection parameters are passed in. A policy loader for `policy/slate_protect.md` comes later.
+3. DuckDB is not used for the gold build. It stays the read-only query engine behind the MCP tools (M5, SEC-7).
+4. `breach_events` gains a `peak_filtered` column. `peak` is the raw peak.
+5. The minute statistics use a linear-interpolation 95th percentile.
+
+### Consequences
+
+- The `duckdb` dependency moves from M2 to M5. `numpy` and `scipy` move from M2 to M4, because M2 no longer needs them.
+- M-1, M-2, M-5 and the minute statistics are implemented. M-3 (trend and projection) and M-4 (throttle override) are not yet. M-4 belongs mostly to ice.
+- The metric tests need no data-frame library. The gold builder tests use the synthetic HWiNFO fixture.
+- Samples with a missing value are dropped for that sensor only.
+- The loops run in Python. Roughly 43,000 samples per day at a 2 second interval is fine for the scaffold.
+
+### Revisit trigger
+
+Reopen if a full build on real logs takes longer than a few minutes, or if M-3 is simpler in SQL.
