@@ -74,35 +74,36 @@ Hysteresis and response times are left out for clarity.
 
 ```python
 def fan_duty(control, temps, history):
-    curve = curves[control['SelectedFanCurve']['Name']]
-    duty = evaluate(curve, temps, history) + control['SelectedOffset']
-    duty = clamp(duty, control['MinimumPercent'], control['MaximumPercent'])
-    duty = start_stop(duty, control['SelectedStart'], control['SelectedStop'])  # assumed
-    return step_limit(duty, control['SelectedCommandStepUp'],
-                      control['SelectedCommandStepDown'])  # assumed
+    curve = curves[control["SelectedFanCurve"]["Name"]]
+    duty = evaluate(curve, temps, history) + control["SelectedOffset"]
+    duty = clamp(duty, control["MinimumPercent"], control["MaximumPercent"])
+    duty = start_stop(duty, control["SelectedStart"], control["SelectedStop"])  # assumed
+    return step_limit(
+        duty, control["SelectedCommandStepUp"], control["SelectedCommandStepDown"]
+    )  # assumed
 
 
 def evaluate(curve, temps, history):
-    if 'Points' in curve:  # Graph curve
-        t = read_sensor(curve['SelectedTempSource']['Identifier'], temps, history)
-        return interpolate(curve['Points'], t)  # linear between points (assumed)
-    if 'SelectedFanCurves' in curve:  # Mix curve
-        values = [evaluate(curves[c['Name']], temps, history)
-                  for c in curve['SelectedFanCurves']]
-        return CURVE_MIX[curve['SelectedMixFunction']](values)  # 0 -> max (reported)
-    return curve['Percent']  # Flat curve
+    if "Points" in curve:  # Graph curve
+        t = read_sensor(curve["SelectedTempSource"]["Identifier"], temps, history)
+        return interpolate(curve["Points"], t)  # linear between points (assumed)
+    if "SelectedFanCurves" in curve:  # Mix curve
+        values = [evaluate(curves[c["Name"]], temps, history) for c in curve["SelectedFanCurves"]]
+        return CURVE_MIX[curve["SelectedMixFunction"]](values)  # 0 -> max (reported)
+    return curve["Percent"]  # Flat curve
 
 
 def read_sensor(identifier, temps, history):
     sensor = custom_sensors.get(identifier)
     if sensor is None:
         return temps[identifier]  # raw hardware sensor
-    if identifier.startswith('Time/'):  # Time Average sensor
-        source = sensor['SelectedTempSource']['Identifier']
-        return mean(history[source], last_seconds=sensor['SelectedTime'])
-    values = [read_sensor(s['Identifier'], temps, history)
-              for s in sensor['SelectedSensors']]  # Mix sensor
-    return SENSOR_MIX[sensor['SelectedMixFunction']](values)  # 1 -> max (reported)
+    if identifier.startswith("Time/"):  # Time Average sensor
+        source = sensor["SelectedTempSource"]["Identifier"]
+        return mean(history[source], last_seconds=sensor["SelectedTime"])
+    values = [
+        read_sensor(s["Identifier"], temps, history) for s in sensor["SelectedSensors"]
+    ]  # Mix sensor
+    return SENSOR_MIX[sensor["SelectedMixFunction"]](values)  # 1 -> max (reported)
 ```
 
 ## 7. Worked example
