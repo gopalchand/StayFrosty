@@ -8,6 +8,8 @@ StayFrosty is a local-first system that keeps PC components cool enough for a lo
 
 > **Warning:** Changing fan curves can cause overheating and hardware damage. This software is experimental and provided without warranty. Keep an independent hard fallback in your fan software or BIOS.
 
+The detailed design is in [docs/design-v0.1.md](docs/design-v0.1.md).
+
 ## Why
 
 Most fan curves react to every temperature spike, so the fans ramp up and down for bursts that don't matter. What wears components out is time spent hot and large, repeated thermal cycles. StayFrosty measures those and proposes curves that respond to sustained heating and ignore transients.
@@ -18,27 +20,41 @@ Most fan curves react to every temperature spike, so the fans ramp up and down f
 |---|---|
 | **slate** | Sensor time series (HWiNFO64 CSV logs) and the wear metrics built from them |
 | **chalk** | Process and resource load at each timestamp, split into private (raw) and public (sanitised) stores |
-| **ice** | The fan-curve configuration (JSON), under git change control |
-| **frosty** | The advisory agent that balances protection against noise and proposes changes to ice |
+| **ice** | The deterministic layer between frosty and the fan software: a neutral curve schema, validation, translation to the fan software JSON, and a diff. Curves are under git change control. |
+| **frosty** | The advisory agent that balances protection against noise and proposes changes. It never writes to ice. |
 
 ## Architecture
 
 ```
-HWiNFO CSV -> ingest/clean -> slate (Parquet: bronze > silver > gold) --+
-                                                                         +--> MCP server (read-only, named tools)
-process collector -> chalk_private -> sanitiser -> chalk_public ---------+            |
-                                                                                       v
-policy/ (md + yaml) ------------------------------------------------->  frosty agent -> backtest -> proposed JSON diff
-                                                                                       |
-                                                              you review and approve <-+--> ice (git) -> fan software
+PRIVATE                                     PUBLIC (local, read-only to frosty)
+HWiNFO CSV -> bronze -> ingest_clean.py -> silver -> slate gold ------+
+                                                                      +--> mcp_server.py <--> frosty
+collect_chalk.py -> chalk_private -> sanitise_chalk.py -> chalk gold -+          ^             |
+                                        policy/ (md + yaml, read-only) -----------+             | proposal
+                                                                                                v
+CHANGE CONTROL:  ice (validate, translate, diff) -> you review and approve -> fan software
 ```
 
-1. HWiNFO64 logs sensors to CSV.
-2. The pipeline cleans the data into typed Parquet and builds gold tables: minute rollups, sustained-breach events and degree-hours.
-3. A collector records process load into a private store. A one-way sanitiser writes a categorised, pseudonymised public copy.
-4. A read-only MCP server exposes named tools over slate and public chalk.
-5. Frosty queries the tools, backtests candidate curves against logged load, and writes a proposed JSON diff.
-6. You review and apply the change. The fan software keeps its own hard fallback.
+1. HWiNFO64 logs sensors to CSV. The CSV and the bronze data are private.
+2. `ingest_clean.py` maps columns through an allowlist, drops everything else and writes silver. `build_slate_gold.py` builds gold tables: minute rollups, sustained-breach events and degree-hours.
+3. `collect_chalk.py` records process load into a private store. `sanitise_chalk.py` is a one-way sanitiser that writes a categorised, pseudonymised public copy, and `build_chalk_gold.py` summarises it.
+4. `mcp_server.py` is a read-only MCP server that exposes named tools over slate and public chalk.
+5. Frosty queries the tools, backtests candidate curves against logged load, and returns a proposal.
+6. `ice` validates the proposal and produces a diff. You review and apply the change. The fan software keeps its own hard fallback.
+
+![StayFrosty code and files view](docs/images/stayfrosty-code-and-files.png)
+
+## Trust zones
+
+![StayFrosty trust zones view](docs/images/stayfrosty-trust-zones.png)
+
+| Zone | Contents | Who may read it |
+|---|---|---|
+| Private | HWiNFO64 CSV, bronze data, raw chalk | Only `ingest_clean.py`, `sanitise_chalk.py` and the user |
+| Public (local, read-only to frosty) | Silver and gold data, public chalk, policy files, MCP server, backtest, frosty | frosty, through MCP tools only |
+| Change control | ice, proposals, your approval, the fan software | The user. frosty cannot write here |
+
+Data crosses from private to public in two places only: `ingest_clean.py` for sensor data and `sanitise_chalk.py` for process data. Nothing in the public zone has a path to the private zone. Frosty returns proposals and cannot write to change control. The rules (Z-1 to Z-5) are in the [design document](docs/design-v0.1.md).
 
 ## Policy files
 
@@ -73,8 +89,8 @@ Data moves through three stages, often called **bronze, silver and gold**. Each 
 
 | Stage | Plain meaning | Example |
 |---|---|---|
-| **bronze** | The data exactly as it arrived. Never edited, so any mistake later can be fixed by rerunning from here. | The raw HWiNFO CSV, converted to Parquet with no changes |
-| **silver** | Cleaned and standardised: correct types, UTC timestamps, units fixed, duplicates removed. | One tidy table of sensor readings |
+| **bronze** | The data exactly as it arrived. Never edited, so any mistake later can be fixed by rerunning from here. Private. | The raw HWiNFO CSV, converted to Parquet with no changes |
+| **silver** | Cleaned and standardised: correct types, UTC timestamps, units fixed, duplicates removed, allowlisted columns only. | One tidy table of sensor readings |
 | **gold** | Summaries built for answering questions. | Per-minute averages, sustained-breach events, degree-hours |
 
 Gold tables exist at different time resolutions (for example 1 second, 1 minute, 15 minutes) so the same question can be asked at the right scale: "was this a spike or a sustained rise?"
@@ -96,7 +112,7 @@ Gold tables exist at different time resolutions (for example 1 second, 1 minute,
 | DuckDB for queries | Runs SQL directly on Parquet files, with no server to install or manage. |
 | Polars for ingest and cleaning, DuckDB SQL for rollups and metrics | Polars is fast and strict on wide Parquet data and scans lazily. DuckDB handles windows, rollups and joins in SQL, so no index-based time-series code is needed. The two exchange data through Arrow. |
 | Bronze, silver, gold stages | Raw data stays reproducible; summaries can be rebuilt at any time. |
-| Public and private chalk stores | Process data can reveal what a user does, so the raw version never reaches the agent. |
+| Public and private zones | Raw sensor logs and process data can reveal the machine and what a user does, so the raw versions never reach the agent. |
 | Named tools, not free SQL | The agent can only ask bounded, tested questions. |
 | Maths in code, reasoning in the agent | Results are reproducible and testable. |
 | Agent proposes, human approves | A wrong fan curve can damage hardware. |
@@ -105,10 +121,11 @@ Gold tables exist at different time resolutions (for example 1 second, 1 minute,
 
 ## Privacy model
 
-Process names, titles, paths and network endpoints can reveal what a user does, so raw process data never leaves the private store.
+Process names, titles, paths and network endpoints can reveal what a user does, and raw sensor logs may carry machine-identifying labels. So raw process data and the raw HWiNFO log never leave the private zone.
 
+- The HWiNFO64 CSV and bronze data are private. `ingest_clean.py` is the only code that reads them. It maps columns through an allowlist and drops the rest before anything reaches silver.
 - Raw chalk is stored separately from public chalk.
-- One sanitiser is the only code that reads the private store. It uses an allowlist, HMAC pseudonyms and time bucketing.
+- One sanitiser is the only code that reads the private chalk store. It uses an allowlist, HMAC pseudonyms and time bucketing.
 - The MCP server opens only the public data, read-only, and cannot reach private paths.
 - Secrets (the HMAC key, the real allowlist) are kept out of the repository.
 
@@ -136,7 +153,7 @@ Process names, titles, paths and network endpoints can reveal what a user does, 
 - **SEC-1: Human approval.** The agent never writes to the fan software or to ice. Every change is a proposed diff that the user reviews and applies.
 - **SEC-2: Validation.** Every proposal passes schema checks and the hard bounds in `bounds.yaml` (duty floor, maximum step, top-of-curve rule) before it can be applied.
 - **SEC-3: Independent fallback.** The fan software or BIOS keeps a full-speed fallback above a high temperature that this project cannot modify.
-- **SEC-4: Private store isolation.** Only the sanitiser reads private chalk. The MCP server and the agent have no path, credential or connection to it.
+- **SEC-4: Private store isolation.** Only the sanitiser reads private chalk, and only `ingest_clean.py` reads the private HWiNFO CSV and bronze data. The MCP server and the agent have no path, credential or connection to either.
 - **SEC-5: No free text to the agent.** Process names, window titles and command lines never reach the agent. Only allowlisted names, categories and pseudonyms do, so attacker-controlled text cannot be used for prompt injection.
 - **SEC-6: Read-only, named tools.** The MCP server opens public data read-only and exposes only fixed tools with validated parameters. It does not expose raw SQL.
 - **SEC-7: Locked-down query engine.** DuckDB opens the data read-only with external access disabled and the configuration locked. The allowed directory holds only public data, because allowed directories can otherwise permit writes.
@@ -265,9 +282,9 @@ This project is not affiliated with HWiNFO, NVIDIA, LM Studio, Unsloth, Microsof
 ```
 config/    sensors.yaml, allowlist.example.yaml
 policy/    slate_protect.md, silent_night.md, bounds.yaml
-src/       slate/, chalk/, ice/, mcp/, agent/
+src/       slate/, chalk/, ice/, mcp/, agent/, backtest/
 tests/     fixtures/ (synthetic data only)
-docs/      decisions.md, images/
+docs/      decisions.md, design-v0.1.md, images/
 examples/  fan_curves.example.json
 ```
 
