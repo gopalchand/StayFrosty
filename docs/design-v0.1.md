@@ -287,14 +287,13 @@ Optional tracks, each with an entry condition and a licence check: A notificatio
 
 | File in `docs/images/` | Shows |
 |---|---|
-| `stayfrosty-control-system.png` | Control-system view: fast loop and advisory loop |
-| `stayfrosty-trust-zones.png` | Private, public and change-control zones (Z-1 to Z-5) |
-| `stayfrosty-code-and-files.png` | Python modules, files in git, data on disk |
+| `stayfrosty-control-system.png` | Fast loop and advisory loop, with frosty asking ice for options |
+| `stayfrosty-trust-zones.png` | Private, public and change-control zones (Z-1 to Z-6) |
+| `stayfrosty-code-and-files.png` | Python modules under `src/stayfrosty/`, files in git, data on disk |
 
-The trust-zones and code-and-files images predate decision D-004 and need regenerating (Z-6, the `frosty` folder name, and the ice tools).
+All three images reflect decision D-004.
 
 ## 16. Open items
 
 - The Assumed items in skills.md section 11 must be confirmed before M5. OD-1 no longer blocks the ice schema.
-- Regenerate the trust-zones and code-and-files images to match D-004.
 - OD-2, OD-3 and OD-5 to OD-12 are tracked in section 13.
