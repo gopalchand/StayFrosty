@@ -336,6 +336,10 @@ Later: per-process network data and multi-grain gold tables.
 
 No real logs, private chalk, real allowlists, or personal fan configurations. Use synthetic fixtures and example files only. Do not include hostnames, usernames, serial numbers or exact hardware lists in examples.
 
+## Name
+
+The name is a nod to Corporal Hicks in *Aliens* (1986). StayFrosty is not affiliated with or endorsed by the film's rights holders. Now somebody wake up Hicks.
+
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
